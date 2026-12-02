@@ -378,6 +378,27 @@ class PasseLivreAtestadoRepository
             }
         }
 
+        $usuarioId = $row['usuario_id'] !== null ? (int)$row['usuario_id'] : null;
+        $assinanteNome = trim((string)($row['assinante_nome'] ?? ''));
+        $assinanteCargo = trim((string)($row['assinante_cargo'] ?? ''));
+        $assinantePortaria = trim((string)($row['assinante_portaria'] ?? ''));
+
+        // Atestados antigos gravaram só usuario_id; completa nome/cargo/portaria pelo cadastro.
+        if ($assinanteNome === '' || $assinanteCargo === '' || $assinantePortaria === '') {
+            $doUsuario = $this->buscarDadosAssinante($usuarioId, false);
+            if ($doUsuario !== null) {
+                if ($assinanteNome === '') {
+                    $assinanteNome = $doUsuario['nome'];
+                }
+                if ($assinanteCargo === '') {
+                    $assinanteCargo = $doUsuario['cargo'];
+                }
+                if ($assinantePortaria === '') {
+                    $assinantePortaria = $doUsuario['portaria'];
+                }
+            }
+        }
+
         return [
             'id' => (int)$row['id'],
             'passe_livre_aluno_curso_id' => isset($row['passe_livre_aluno_curso_id'])
@@ -389,10 +410,10 @@ class PasseLivreAtestadoRepository
             'data_documento' => (string)$row['data_documento'],
             'assinado_em' => (string)$row['assinado_em'],
             'codigo_verificacao' => (string)$row['codigo_verificacao'],
-            'usuario_id' => $row['usuario_id'] !== null ? (int)$row['usuario_id'] : null,
-            'assinante_nome' => (string)($row['assinante_nome'] ?? ''),
-            'assinante_cargo' => (string)($row['assinante_cargo'] ?? ''),
-            'assinante_portaria' => (string)($row['assinante_portaria'] ?? ''),
+            'usuario_id' => $usuarioId,
+            'assinante_nome' => $assinanteNome,
+            'assinante_cargo' => $assinanteCargo,
+            'assinante_portaria' => $assinantePortaria,
             'nome_aluno' => (string)($row['nome_aluno'] ?? ''),
             'matricula' => (string)($row['matricula'] ?? ''),
             'nome_curso' => (string)($row['nome_curso'] ?? ''),
@@ -409,38 +430,50 @@ class PasseLivreAtestadoRepository
      */
     private function dadosAssinante(?int $usuarioId): array
     {
-        if ($usuarioId === null || $usuarioId <= 0) {
+        $dados = $this->buscarDadosAssinante($usuarioId, true);
+        if ($dados === null) {
             throw new RuntimeException(
                 'Não foi possível identificar o usuário que assina o atestado.'
             );
         }
-
-        $statement = $this->db->prepare(
-            'SELECT nome, passe_livre_cargo, passe_livre_portaria
-             FROM usuarios
-             WHERE id = :id AND ativo = 1
-             LIMIT 1'
-        );
-        $statement->execute(['id' => $usuarioId]);
-        $row = $statement->fetch();
-        if ($row === false) {
-            throw new RuntimeException('Usuário assinante não encontrado ou inativo.');
-        }
-
-        $nome = trim((string)($row['nome'] ?? ''));
-        $cargo = trim((string)($row['passe_livre_cargo'] ?? ''));
-        $portaria = trim((string)($row['passe_livre_portaria'] ?? ''));
-        if ($nome === '' || $cargo === '' || $portaria === '') {
+        if ($dados['nome'] === '' || $dados['cargo'] === '' || $dados['portaria'] === '') {
             throw new RuntimeException(
                 'Preencha nome, cargo e portaria do assinante no cadastro do usuário '
                 . 'antes de assinar o atestado.'
             );
         }
 
+        return $dados;
+    }
+
+    /**
+     * @return array{nome: string, cargo: string, portaria: string}|null
+     */
+    private function buscarDadosAssinante(?int $usuarioId, bool $somenteAtivo): ?array
+    {
+        if ($usuarioId === null || $usuarioId <= 0) {
+            return null;
+        }
+
+        $sql = 'SELECT nome, passe_livre_cargo, passe_livre_portaria
+                FROM usuarios
+                WHERE id = :id';
+        if ($somenteAtivo) {
+            $sql .= ' AND ativo = 1';
+        }
+        $sql .= ' LIMIT 1';
+
+        $statement = $this->db->prepare($sql);
+        $statement->execute(['id' => $usuarioId]);
+        $row = $statement->fetch();
+        if ($row === false) {
+            return null;
+        }
+
         return [
-            'nome' => $nome,
-            'cargo' => $cargo,
-            'portaria' => $portaria,
+            'nome' => trim((string)($row['nome'] ?? '')),
+            'cargo' => trim((string)($row['passe_livre_cargo'] ?? '')),
+            'portaria' => trim((string)($row['passe_livre_portaria'] ?? '')),
         ];
     }
 }
