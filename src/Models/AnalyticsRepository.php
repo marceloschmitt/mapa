@@ -29,6 +29,12 @@ class AnalyticsRepository
      */
     public const MESES_AULAS_RESOLVIDO = 1;
 
+    /**
+     * Dias fora (com aulas lançadas) para um alarme que sumiu contar como resolvido;
+     * antes disso fica em observação. Igual a DIAS_CONFIRMACAO em python/gerar_episodios.py.
+     */
+    public const DIAS_CONFIRMACAO_RESOLVIDO = 14;
+
     public const STATUS_ABERTOS = 'abertos';
     public const STATUS_TRATADOS = 'tratados';
     public const STATUS_NAO_TRATADOS = 'nao_tratados';
@@ -1713,9 +1719,20 @@ class AnalyticsRepository
     }
 
     /**
-     * Alarmes cobertos por uma ação (contato) cuja chave sumiu da última coleta.
-     * Fonte: contatos_aluno + contato_alarmes (e-mail, WhatsApp, etc.).
-     * Uma linha por contato × alarme (snapshot da coleta da ação).
+     * Alarmes que sumiram depois de uma ação, por episódio (alarme_episodios,
+     * python/gerar_episodios.py): os resolvidos (ficaram 14 dias ou mais fora, com
+     * aulas lançadas nesse período) e os em observação (sumiram há menos tempo, ou
+     * ainda sem aulas para confirmar). Um resolvido que depois voltou continua aqui,
+     * com recaiu = 1. Uma linha por ação × episódio: ação = contato ligado ao alarme
+     * pela chave em contato_alarmes, ou sem vínculo e da mesma disciplina, entre o
+     * início do episódio e o dia em que o alarme sumiu; snapshot = o alarme na coleta
+     * da ação. Os dados do alarme (severidade, mensagem) são os da última coleta em
+     * que ele apareceu.
+     *
+     * Só episódios com ao menos uma ação a partir de MESES_AULAS_RESOLVIDO mês depois
+     * da 1ª aula (sem os lotes do começo do semestre), de disciplinas que o aluno
+     * ainda cursa na última coleta e sem trancamento. status_caso: parcialmente_resolvido
+     * quando a disciplina ainda tem alarme ativo de outro tipo.
      *
      * @param list<int>|null $cursoIds
      * @param list<string>|null $codigosDisciplina
@@ -1754,18 +1771,18 @@ class AnalyticsRepository
             . ' ELSE (' . $sqlInicioAjustado . ')'
             . ' END';
 
-        // Tipo sumiu da coleta atual, mas a disciplina pode ainda ter outro alarme:
-        // sem nenhum alarme na disciplina → resolvido; com algum → parcialmente_resolvido.
-        $sql = 'WITH atuais AS (
-                    SELECT aluno_id, curso_id,
-                           COALESCE(codigo_disciplina, \'\') AS codigo_disciplina,
-                           tipo
-                    FROM alarmes
-                    WHERE coleta_id = :coleta_id
+        // A disciplina pode ainda ter alarme ativo de outro tipo:
+        // sem nenhum → resolvido; com algum → parcialmente_resolvido.
+        $sql = 'WITH semestre AS (
+                    SELECT COALESCE(data_inicial, \'\') AS inicio, COALESCE(data_final, \'\') AS fim
+                    FROM coletas
+                    WHERE id = :coleta_id
                 ),
-                atuais_disc AS (
-                    SELECT DISTINCT aluno_id, curso_id, codigo_disciplina
-                    FROM atuais
+                ativos AS (
+                    SELECT e.aluno_id, e.curso_id, e.codigo_disciplina, e.tipo
+                    FROM alarme_episodios e
+                    INNER JOIN semestre s ON e.semestre_inicio = s.inicio AND e.semestre_fim = s.fim
+                    WHERE e.status = \'ativo\'
                 ),
                 inicio_turma AS (
                     SELECT id_turma, MIN(data_aula) AS data_inicio
@@ -1783,9 +1800,17 @@ class AnalyticsRepository
                     WHERE coleta_id = :coleta_id
                       AND (situacao IS NULL OR situacao = \'\')
                 )
-                SELECT al.id, al.tipo, al.severidade, al.mensagem, al.codigo_disciplina,
-                       al.disciplina, al.detalhe_json, al.gerado_em, al.coleta_id,
-                       al.aluno_id, al.curso_id, al.id_turma, t.nome_turma,
+                SELECT ep.id AS episodio_id, ep.numero AS episodio_numero,
+                       ep.status AS episodio_status, ep.desfecho AS episodio_desfecho,
+                       ep.inicio AS episodio_inicio, ep.ausente_desde AS episodio_ausente_desde,
+                       ep.fim AS episodio_fim, ep.recaida AS episodio_recaida,
+                       ep.recaiu AS episodio_recaiu, ep.recaiu_em AS episodio_recaiu_em,
+                       COALESCE(ult.id, 0) AS id, ep.tipo,
+                       COALESCE(ult.severidade, ep.severidade_max) AS severidade,
+                       COALESCE(ult.mensagem, \'\') AS mensagem, ep.codigo_disciplina,
+                       COALESCE(ult.disciplina, ep.disciplina) AS disciplina,
+                       ult.detalhe_json, ep.inicio AS gerado_em, ep.coleta_ultima AS coleta_id,
+                       ep.aluno_id, ep.curso_id, ep.id_turma, t.nome_turma,
                        a.nome AS aluno_nome, a.nome_social AS aluno_nome_social,
                        a.email AS aluno_email, a.login, a.matricula,
                        c.nome_curso,
@@ -1794,95 +1819,170 @@ class AnalyticsRepository
                        ct.id AS alarme_email_id,
                        ct.data_contato AS enviado_em,
                        ct.canal AS canal_email,
+                       ct.origem AS origem_contato,
+                       snap.id AS snapshot_alarme_id,
+                       snap.severidade AS snapshot_severidade,
+                       snap.mensagem AS snapshot_mensagem,
+                       snap.detalhe_json AS snapshot_detalhe_json,
                        CASE
-                           WHEN ad.aluno_id IS NULL THEN \'resolvido\'
-                           ELSE \'parcialmente_resolvido\'
+                           WHEN date(ct.data_contato) >= date((' . $sqlInicioAulas . '), \'+' . $meses . ' month\')
+                           THEN 1 ELSE 0
+                       END AS acao_valida,
+                       CASE
+                           WHEN EXISTS (
+                               SELECT 1 FROM ativos x
+                               WHERE x.aluno_id = ep.aluno_id AND x.curso_id = ep.curso_id
+                                 AND x.codigo_disciplina = ep.codigo_disciplina AND x.tipo <> ep.tipo
+                           ) THEN \'parcialmente_resolvido\'
+                           ELSE \'resolvido\'
                        END AS status_caso
-                FROM contatos_aluno ct
-                INNER JOIN contato_alarmes ca ON ca.contato_id = ct.id
-                INNER JOIN alarmes al ON al.id = ca.alarme_id
-                INNER JOIN alunos a ON a.id = al.aluno_id
-                INNER JOIN cursos c ON c.id = al.curso_id
-                LEFT JOIN turmas t ON t.id_turma = al.id_turma
-                LEFT JOIN aluno_cursos ac ON ac.aluno_id = al.aluno_id AND ac.curso_id = al.curso_id
+                FROM alarme_episodios ep
+                INNER JOIN semestre s ON ep.semestre_inicio = s.inicio AND ep.semestre_fim = s.fim
+                INNER JOIN alunos a ON a.id = ep.aluno_id
+                INNER JOIN cursos c ON c.id = ep.curso_id
+                INNER JOIN contatos_aluno ct
+                  ON ct.aluno_id = ep.aluno_id
+                 AND ct.curso_id = ep.curso_id
+                 AND date(ct.data_contato) >= date(ep.inicio)
+                 AND date(ct.data_contato) <= date(COALESCE(ep.ausente_desde, ep.fim, \'9999-12-31\'))
+                LEFT JOIN contato_alarmes vinculo
+                  ON vinculo.contato_id = ct.id
+                 AND vinculo.aluno_id = ep.aluno_id
+                 AND vinculo.curso_id = ep.curso_id
+                 AND vinculo.codigo_disciplina = ep.codigo_disciplina
+                 AND vinculo.tipo = ep.tipo
+                LEFT JOIN alarmes snap ON snap.id = vinculo.alarme_id
+                LEFT JOIN alarmes ult
+                  ON ult.coleta_id = ep.coleta_ultima
+                 AND ult.aluno_id = ep.aluno_id
+                 AND ult.curso_id = ep.curso_id
+                 AND ult.codigo_disciplina = ep.codigo_disciplina
+                 AND ult.tipo = ep.tipo
+                LEFT JOIN turmas t ON t.id_turma = ep.id_turma
+                LEFT JOIN aluno_cursos ac ON ac.aluno_id = ep.aluno_id AND ac.curso_id = ep.curso_id
                 LEFT JOIN disciplina_grade g
-                  ON g.codigo_disciplina = al.codigo_disciplina
-                 AND g.curso_id = al.curso_id
+                  ON g.codigo_disciplina = ep.codigo_disciplina
+                 AND g.curso_id = ep.curso_id
                 LEFT JOIN frequencia_curso fc
-                  ON fc.coleta_id = COALESCE(ct.coleta_id, al.coleta_id)
-                 AND fc.aluno_id = al.aluno_id
-                 AND fc.curso_id = al.curso_id
-                LEFT JOIN inicio_turma it ON it.id_turma = al.id_turma
+                  ON fc.coleta_id = ep.coleta_ultima
+                 AND fc.aluno_id = ep.aluno_id
+                 AND fc.curso_id = ep.curso_id
+                LEFT JOIN inicio_turma it ON it.id_turma = ep.id_turma
                 LEFT JOIN inicio_disc ida
-                  ON ida.codigo_disciplina = al.codigo_disciplina
-                 AND ida.curso_id = al.curso_id
-                LEFT JOIN atuais at
-                  ON at.aluno_id = al.aluno_id
-                 AND at.curso_id = al.curso_id
-                 AND at.codigo_disciplina = COALESCE(al.codigo_disciplina, \'\')
-                 AND at.tipo = al.tipo
-                LEFT JOIN atuais_disc ad
-                  ON ad.aluno_id = al.aluno_id
-                 AND ad.curso_id = al.curso_id
-                 AND ad.codigo_disciplina = COALESCE(al.codigo_disciplina, \'\')
-                LEFT JOIN freq_ativas fa
-                  ON fa.aluno_id = al.aluno_id
-                 AND fa.curso_id = al.curso_id
-                 AND fa.codigo_disciplina = al.codigo_disciplina
-                LEFT JOIN alunos_trancados atr
-                  ON atr.coleta_id = :coleta_id
-                 AND atr.aluno_id = al.aluno_id
-                 AND atr.curso_id = al.curso_id
-                WHERE at.aluno_id IS NULL
-                  AND atr.aluno_id IS NULL
-                  AND (
-                        TRIM(COALESCE(al.codigo_disciplina, \'\')) = \'\'
-                        OR fa.aluno_id IS NOT NULL
+                  ON ida.codigo_disciplina = ep.codigo_disciplina
+                 AND ida.curso_id = ep.curso_id
+                INNER JOIN freq_ativas fa
+                  ON fa.aluno_id = ep.aluno_id
+                 AND fa.curso_id = ep.curso_id
+                 AND fa.codigo_disciplina = ep.codigo_disciplina
+                WHERE ep.codigo_disciplina <> \'\'
+                  AND (ep.status = \'observacao\' OR (ep.status = \'encerrado\' AND ep.desfecho = \'resolvido\'))
+                  AND NOT EXISTS (
+                      SELECT 1 FROM alunos_trancados atr
+                      WHERE atr.coleta_id = :coleta_id
+                        AND atr.aluno_id = ep.aluno_id
+                        AND atr.curso_id = ep.curso_id
                   )
-                  AND (' . $sqlInicioAulas . ') IS NOT NULL
-                  AND date(ct.data_contato) >= date((' . $sqlInicioAulas . '), \'+'
-                    . $meses . ' month\')';
+                  AND (
+                      vinculo.contato_id IS NOT NULL
+                      OR (
+                          NOT EXISTS (
+                              SELECT 1 FROM contato_alarmes v2
+                              WHERE v2.contato_id = ct.id AND v2.tipo IS NOT NULL
+                          )
+                          AND (
+                              ct.codigo_disciplina IS NULL
+                              OR TRIM(ct.codigo_disciplina) = \'\'
+                              OR ct.codigo_disciplina = ep.codigo_disciplina
+                          )
+                      )
+                  )
+                  AND (' . $sqlInicioAulas . ') IS NOT NULL';
 
-        if ($somenteStatusCaso === 'resolvido') {
-            $sql .= ' AND ad.aluno_id IS NULL';
-        } elseif ($somenteStatusCaso === 'parcialmente_resolvido') {
-            $sql .= ' AND ad.aluno_id IS NOT NULL';
-        }
-
-        [$sql, $cursoParams] = $this->appendCursoFilter($sql, $cursoIds, 'al.curso_id');
+        [$sql, $cursoParams] = $this->appendCursoFilter($sql, $cursoIds, 'ep.curso_id');
         if ($incluirOutrasDisciplinasDosAlunos) {
-            [$sql, $discParams] = $this->appendFiltroAlunosDasDisciplinas(
+            [$sql, $discParams] = $this->appendFiltroAlunosDasDisciplinasEpisodios(
                 $sql,
-                $codigosDisciplina,
-                'al'
+                $codigosDisciplina
             );
         } else {
             [$sql, $discParams] = $this->appendCodigoDisciplinaFilter(
                 $sql,
                 $codigosDisciplina,
-                'al.codigo_disciplina',
-                'al.id_turma'
+                'ep.codigo_disciplina',
+                'ep.id_turma'
             );
         }
 
         $sql .= ' ORDER BY COALESCE(NULLIF(TRIM(a.nome_social), \'\'), a.nome) ASC,
-                    COALESCE(al.disciplina, \'\') ASC,
-                    CASE al.tipo
+                    COALESCE(ult.disciplina, ep.disciplina, \'\') ASC,
+                    CASE ep.tipo
                         WHEN \'percentual_baixo\' THEN 1
                         WHEN \'faltas_4dias\' THEN 2
                         WHEN \'faltas_3semanas\' THEN 3
                         ELSE 4
                     END,
+                    ep.numero ASC,
                     ct.data_contato ASC,
-                    al.id ASC';
+                    ct.id ASC';
 
         $statement = $this->db->prepare($sql);
         $statement->bindValue('coleta_id', $coletaIdUltima, PDO::PARAM_INT);
         $this->bindNamedParams($statement, $cursoParams);
         $this->bindNamedParams($statement, $discParams);
         $statement->execute();
+        $linhas = $statement->fetchAll();
 
-        return $statement->fetchAll();
+        // Fica o episódio com ao menos uma ação depois do 1º mês de aulas; o filtro de
+        // resolvido × parcial vale para o episódio inteiro.
+        $validos = [];
+        foreach ($linhas as $linha) {
+            if ((int)$linha['acao_valida'] === 1) {
+                $validos[(int)$linha['episodio_id']] = true;
+            }
+        }
+
+        return array_values(array_filter(
+            $linhas,
+            static fn(array $linha): bool => isset($validos[(int)$linha['episodio_id']])
+                && ($somenteStatusCaso === null || (string)$linha['status_caso'] === $somenteStatusCaso)
+        ));
+    }
+
+    /**
+     * Professor: alunos (no curso) com algum episódio de alarme, no semestre, nas
+     * disciplinas (e turmas) dele; vê também as outras disciplinas desses alunos.
+     *
+     * @param list<string>|null $codigos
+     * @return array{0: string, 1: array<string, int|string>}
+     */
+    private function appendFiltroAlunosDasDisciplinasEpisodios(string $sql, ?array $codigos): array
+    {
+        if ($codigos === null) {
+            return [$sql, []];
+        }
+
+        $placeholders = [];
+        $params = [];
+        foreach (array_values($codigos) as $i => $codigo) {
+            $key = 'escopo_disc_' . $i;
+            $placeholders[] = ':' . $key;
+            $params[$key] = (string)$codigo;
+        }
+
+        [$sqlTurma, $turmaParams] = $this->sqlFiltroTurmasPermitidas('e_escopo.id_turma', 'escopo_turma_');
+
+        $sql .= ' AND EXISTS (
+                    SELECT 1 FROM alarme_episodios e_escopo
+                    WHERE e_escopo.aluno_id = ep.aluno_id
+                      AND e_escopo.curso_id = ep.curso_id
+                      AND e_escopo.semestre_inicio = ep.semestre_inicio
+                      AND e_escopo.semestre_fim = ep.semestre_fim
+                      AND e_escopo.codigo_disciplina IN (' . implode(', ', $placeholders) . ')'
+                      . $sqlTurma . '
+                  )';
+
+        return [$sql, $params + $turmaParams];
     }
 
     /**

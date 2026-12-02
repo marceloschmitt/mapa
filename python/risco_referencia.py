@@ -55,6 +55,8 @@ SEMANAS_RETORNO = 2
 MIN_AULAS_RETORNO = 3
 PRESENCA_VOLTOU = 0.75
 RETORNOS = ("voltou", "parcial", "nao_voltou", "sem_aulas")
+# Trajetoria: as 2 semanas do retorno e as 2 seguintes (o aluno voltou e se manteve?).
+TRAJETORIAS = ("voltou_manteve", "voltou_recaiu", "nao_voltou", "sem_aulas")
 
 Alarmes = dict[tuple[str, str], date]
 
@@ -178,6 +180,36 @@ def retorno_apos(
         disciplinas, referencia + timedelta(days=1), referencia + timedelta(days=7 * semanas)
     )
     return aulas, faltas, classificar_retorno(aulas, faltas)
+
+
+def trajetoria_apos(
+    disciplinas: list[Disciplina],
+    referencia: date,
+    corte: date,
+    min_aulas: int = MIN_AULAS_RETORNO,
+) -> tuple[tuple[int, int], tuple[int, int], str | None]:
+    """Presenca nas semanas 1-2 e 3-4 depois da referencia e a trajetoria do aluno.
+
+    voltou_manteve: 75% ou mais nas duas janelas; voltou_recaiu: voltou nas
+    semanas 1-2 e ficou abaixo nas 3-4; nao_voltou: abaixo de 75% nas semanas
+    1-2; sem_aulas: menos de `min_aulas` dias de aula numa janela que decide.
+    None enquanto as 4 semanas nao couberem nos dados (ate o corte): quem voltou
+    e quem nao voltou so entram na conta juntos, sem favorecer quem nao voltou.
+    """
+    janela = timedelta(days=7 * SEMANAS_RETORNO)
+    primeira = presenca(disciplinas, referencia + timedelta(days=1), referencia + janela)
+    segunda = presenca(disciplinas, referencia + janela + timedelta(days=1), referencia + 2 * janela)
+    if referencia + 2 * janela > corte:
+        return primeira, segunda, None
+    retorno = classificar_retorno(*primeira, min_aulas=min_aulas)
+    if retorno == "sem_aulas":
+        return primeira, segunda, "sem_aulas"
+    if retorno != "voltou":
+        return primeira, segunda, "nao_voltou"
+    manteve = classificar_retorno(*segunda, min_aulas=min_aulas)
+    if manteve == "sem_aulas":
+        return primeira, segunda, "sem_aulas"
+    return primeira, segunda, "voltou_manteve" if manteve == "voltou" else "voltou_recaiu"
 
 
 def semana_do_semestre(inicio: date, dia: date) -> int:

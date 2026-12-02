@@ -123,9 +123,12 @@ class ContatoRepository
      */
     public function registrar(array $contato): int
     {
-        // O mesmo envio (alarme_email_id) vira um contato só.
-        // - Reenvio automático: atualiza data_contato/coleta, sem rebaixar e-mail da equipe.
-        // - Envio pelo botão (manual): promove canal/origem para e-mail da equipe.
+        // O mesmo registro de alarme_emails (alarme_email_id) vira um contato só: cópia do
+        // histórico e --sync-contatos repetidos não duplicam. Num e-mail novo enviado na
+        // mesma coleta, AlarmeEmailService::registrarEnvio solta o vínculo do contato anterior
+        // antes de chamar aqui, e o e-mail novo vira outro contato.
+        // - Mesmo registro de novo, automático: atualiza data_contato/coleta, sem rebaixar e-mail da equipe.
+        // - Mesmo registro de novo, pelo botão (manual): promove canal/origem para e-mail da equipe.
         $statement = $this->db->prepare(
             'INSERT INTO contatos_aluno (
                 aluno_id, curso_id, data_contato, canal, origem, conseguiu_falar, motivo,
@@ -234,17 +237,26 @@ class ContatoRepository
         return array_map('intval', $statement->fetchAll(PDO::FETCH_COLUMN));
     }
 
-    /** @param list<int> $alarmeIds */
+    /**
+     * Liga o contato aos alarmes cobertos. Grava também a chave do alarme (aluno,
+     * curso, disciplina, tipo): a linha de alarmes é apagada e recriada quando a
+     * coleta é regenerada, e a ação continua ligada ao alarme pela chave.
+     *
+     * @param list<int> $alarmeIds
+     */
     private function sincronizarAlarmesDoContato(int $contatoId, array $alarmeIds): void
     {
         $insert = $this->db->prepare(
-            'INSERT OR IGNORE INTO contato_alarmes (contato_id, alarme_id)
-             VALUES (:contato_id, :alarme_id)'
+            'INSERT OR IGNORE INTO contato_alarmes (contato_id, alarme_id, aluno_id, curso_id, codigo_disciplina, tipo)
+             SELECT :contato_id, :alarme_id, a.aluno_id, a.curso_id, a.codigo_disciplina, a.tipo
+             FROM (SELECT 1) AS um
+             LEFT JOIN alarmes a ON a.id = :alarme_busca'
         );
         foreach ($alarmeIds as $alarmeId) {
             $insert->execute([
                 'contato_id' => $contatoId,
                 'alarme_id' => $alarmeId,
+                'alarme_busca' => $alarmeId,
             ]);
         }
     }

@@ -273,6 +273,17 @@ a.indicador-card:hover {
     background: #f0d9b5;
     color: #6b4508;
 }
+/* Sumiu há menos de 14 dias (ou sem aulas para confirmar): ainda não é resolvido. */
+.alarme-badge-observacao {
+    background: #e4e7ee;
+    color: #3a4660;
+}
+/* Resolvido que voltou depois (recaída). */
+.alarme-badge-recaiu {
+    background: #fff;
+    color: #7a1f1f;
+    border: 1px solid #e3b4b4;
+}
 /* Filtros de status — grupos lado a lado + botão ativo bem marcado */
 .alarme-filtros-grupos {
     display: flex;

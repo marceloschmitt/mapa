@@ -49,6 +49,8 @@ $itensAcompanhamento = [
     ['/frequencia-anual', 'bi-calendar3', 'Frequência corrente', !empty($podeVerFrequenciaAnual)],
     // Código e rotas /acompanhamento mantidos; só oculto no menu por enquanto.
     ['/acompanhamento', 'bi-graph-up-arrow', 'Eficácia dos alarmes', false],
+    // Só administrador por enquanto (estatísticas ainda não abertas a todos).
+    ['/resultados', 'bi-clipboard-data', 'Resultados por curso', !empty($isAdmin)],
 ];
 $itensSituacao = [
     ['/trancados', 'bi-pause-circle', 'Alunos trancados', true],

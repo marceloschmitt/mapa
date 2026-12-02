@@ -58,6 +58,12 @@ $minhasDisciplinasMapa = array_fill_keys(
     array_map('strval', $codigosMinhasDisciplinas),
     true
 );
+// Datas do episódio de alarme (alertas resolvidos): AAAA-MM-DD → DD/MM/AAAA.
+$dataEpisodio = static function (string $valor): string {
+    $ts = $valor !== '' ? strtotime($valor) : false;
+
+    return $ts !== false ? date('d/m/Y', $ts) : $valor;
+};
 
 /**
  * @param array<string, mixed> $alarme
@@ -339,10 +345,15 @@ $filtrosAlertasResolvidos = [
                 <strong class="fw-semibold">Disciplinas parcialmente resolvidas:</strong> disciplinas com algum tipo de alarme
                 solucionado após ação (e-mail automático, e-mail pelo botão ou contato registrado) mas ainda com outro ativo
                 (não inclui alarmes do primeiro mês e tampouco trancamento/cancelamento de disciplina).
+                Resolvido = o alarme ficou <?= (int)($diasConfirmacao ?? 14) ?> dias ou mais sem aparecer, com aulas lançadas
+                nesse período; antes disso fica <strong class="fw-semibold">em observação</strong>.
             <?php else: ?>
                 <strong class="fw-semibold">Disciplinas resolvidas:</strong> disciplinas com todos alarmes solucionados após ação
                 (e-mail automático, e-mail pelo botão ou contato registrado)
                 (não inclui alarmes do primeiro mês e tampouco trancamento/cancelamento de disciplina).
+                Resolvido = o alarme ficou <?= (int)($diasConfirmacao ?? 14) ?> dias ou mais sem aparecer, com aulas lançadas
+                nesse período; antes disso fica <strong class="fw-semibold">em observação</strong>. Se o alarme voltou
+                depois de resolvido, aparece aqui com a data em que voltou e também nos alertas atuais.
             <?php endif; ?>
         </p>
         <div class="alarme-relatorio-resumo mt-2">
@@ -671,17 +682,46 @@ $filtrosAlertasResolvidos = [
                                                 if (!is_array($enviosResolvido)) {
                                                     $enviosResolvido = [];
                                                 }
-                                                $rotuloResolucao = $statusAlarme === 'parcialmente_resolvido'
-                                                    ? 'Parcialmente resolvido'
-                                                    : 'Resolvido';
-                                                $classeBadgeResolucao = $statusAlarme === 'parcialmente_resolvido'
-                                                    ? 'alarme-badge-parcial'
-                                                    : 'alarme-badge-resolvido';
+                                                $episodio = is_array($alarme['episodio'] ?? null) ? $alarme['episodio'] : [];
+                                                $emObservacao = ($episodio['status'] ?? '') === 'observacao';
+                                                if ($emObservacao) {
+                                                    $rotuloResolucao = 'Em observação';
+                                                    $classeBadgeResolucao = 'alarme-badge-observacao';
+                                                } else {
+                                                    $rotuloResolucao = $statusAlarme === 'parcialmente_resolvido'
+                                                        ? 'Parcialmente resolvido'
+                                                        : 'Resolvido';
+                                                    $classeBadgeResolucao = $statusAlarme === 'parcialmente_resolvido'
+                                                        ? 'alarme-badge-parcial'
+                                                        : 'alarme-badge-resolvido';
+                                                }
+                                                $sumiuEm = (string)($episodio['ausente_desde'] ?? '');
+                                                $acoesAuto = (int)($episodio['acoes_auto'] ?? 0);
+                                                $acoesEquipe = (int)($episodio['acoes_equipe'] ?? 0);
                                                 ?>
-                                                <div class="mb-1">
+                                                <div class="mb-1 d-flex flex-wrap gap-1 align-items-center">
                                                     <span class="badge <?= $classeBadgeResolucao ?>">
                                                         <?= htmlspecialchars($rotuloResolucao, ENT_QUOTES, 'UTF-8') ?>
                                                     </span>
+                                                    <?php if (!empty($episodio['recaiu'])): ?>
+                                                        <span class="badge alarme-badge-recaiu"
+                                                              title="O alarme voltou depois de resolvido">
+                                                            Voltou em <?= htmlspecialchars($dataEpisodio((string)($episodio['recaiu_em'] ?? '')), ENT_QUOTES, 'UTF-8') ?>
+                                                        </span>
+                                                    <?php endif; ?>
+                                                </div>
+                                                <?php if ($sumiuEm !== ''): ?>
+                                                    <div class="small text-secondary">
+                                                        <?= $emObservacao ? 'Sumiu em ' : 'Resolvido em ' ?><?= htmlspecialchars($dataEpisodio($sumiuEm), ENT_QUOTES, 'UTF-8') ?>
+                                                        <?php if (!empty($episodio['inicio'])): ?>
+                                                            · alarme desde <?= htmlspecialchars($dataEpisodio((string)$episodio['inicio']), ENT_QUOTES, 'UTF-8') ?>
+                                                        <?php endif; ?>
+                                                    </div>
+                                                <?php endif; ?>
+                                                <div class="small text-secondary mb-1">
+                                                    <?= $acoesAuto + $acoesEquipe ?> <?= $acoesAuto + $acoesEquipe === 1 ? 'ação' : 'ações' ?>:
+                                                    <?= $acoesAuto ?> <?= $acoesAuto === 1 ? 'automática' : 'automáticas' ?>,
+                                                    <?= $acoesEquipe ?> da equipe
                                                 </div>
                                                 <?php if ($enviosResolvido !== []): ?>
                                                     <div class="small">
@@ -691,9 +731,8 @@ $filtrosAlertasResolvidos = [
                                                                 continue;
                                                             }
                                                             $canalSnap = (string)($envioSnap['canal'] ?? 'email_automatico');
-                                                            $rotuloCanalSnap = $canalSnap === 'email'
-                                                                ? 'E-mail (botão)'
-                                                                : 'E-mail automático';
+                                                            $rotuloCanalSnap = (string)($envioSnap['rotulo']
+                                                                ?? ($rotulosContatoExibicao[$canalSnap] ?? $canalSnap));
                                                             $tsEnvioSnap = strtotime((string)($envioSnap['enviado_em'] ?? ''));
                                                             $dataEnvioSnap = $tsEnvioSnap !== false
                                                                 ? date('d/m/Y', $tsEnvioSnap)
@@ -708,7 +747,9 @@ $filtrosAlertasResolvidos = [
                                                                 <div class="fw-semibold"><?= htmlspecialchars($rotuloCanalSnap, ENT_QUOTES, 'UTF-8') ?></div>
                                                                 <div class="text-secondary">
                                                                     <?= htmlspecialchars($dataEnvioSnap, ENT_QUOTES, 'UTF-8') ?>
-                                                                    · <?= htmlspecialchars($metricaSnap, ENT_QUOTES, 'UTF-8') ?>
+                                                                    <?php if ($metricaSnap !== '—'): ?>
+                                                                        · <?= htmlspecialchars($metricaSnap, ENT_QUOTES, 'UTF-8') ?>
+                                                                    <?php endif; ?>
                                                                 </div>
                                                             </div>
                                                         <?php endforeach; ?>

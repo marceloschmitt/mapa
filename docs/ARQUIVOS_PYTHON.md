@@ -163,6 +163,20 @@ Depois deste passo, `executar_coleta.py` ainda dispara três scripts PHP
 (fora do escopo deste diretório): envio de e-mails de chamadas em atraso e
 de alarmes para alunos/staff.
 
+### `gerar_episodios.py`
+Último passo, com a coleta já completa e os e-mails enviados (se falhar, a coleta
+continua valendo). Mantém `alarme_episodios`: aplica cada coleta completa ainda
+não vista ao episódio de cada alarme (aluno, curso, disciplina, tipo). Sumiu por
+menos de 14 dias e voltou = o mesmo episódio; ficou 14 dias ou mais fora, com 3 ou
+mais dias de aula com chamada lançada e o aluno cursando = resolvido; voltou
+depois de resolvido = recaída. Outros desfechos: trancou, saiu, regra_mudou
+(`alarme_config_historico`) e fim_semestre. Reconta as ações de cada episódio do
+semestre (contatos ligados pela chave em `contato_alarmes`, ou sem vínculo e da
+mesma disciplina). Progresso em `configuracoes.episodios_ultima_coleta`; a
+primeira rodada percorre o semestre atual inteiro. `--refazer` recalcula o
+semestre atual. Também roda no início de `gerar_efeito_contatos.py`. Regras e
+telas em [resultados-alarmes.md](resultados-alarmes.md).
+
 ---
 
 ## 3. Módulos de apoio (usados pelos scripts acima, não são etapas do pipeline)
@@ -258,18 +272,20 @@ API → "Buscar meses encerrados" (somente administradores; log em
 `data/integrados_anual.log`). Rodar a cada troca de semestre dos integrados.
 
 ### `gerar_efeito_contatos.py`
-Acompanhamento dos alunos em risco do semestre atual. "Em risco" é o primeiro
-alarme crítico pela regra de referência (`risco_referencia.py`), simulada
-sobre as faltas por dia, e não os alarmes gravados (que seguem a configuração
-do momento). Para cada aluno em risco ou contatado grava tipo e semana do
-risco, presença nas 2 semanas antes e depois (retorno: voltou, parcial, não
-voltou), contatos (`contatos_aluno`), retorno após o 1º contato e presença
-desde o último (`acompanhamento_*`). Grava também a série semanal da tela
-antiga (`efeito_contatos_*`). Conta as aulas da turma do aluno (`turma_aulas`)
-até a última chamada da turma (`turma_ultima_aula`); sem turma identificada,
-usa a grade e a última chamada da disciplina no curso. Só lê o banco.
-Acionado pela tela Efeito dos contatos → Gerar análise (opções `--semanas` e
-`--min-aulas`).
+Acompanhamento dos alunos em risco do semestre atual. Atualiza antes os
+episódios de alarme (`gerar_episodios.py`). "Em risco" é o primeiro alarme
+crítico real (tabela `alarmes`). Para cada aluno em risco ou contatado grava
+tipo e semana do risco, presença nas 2 semanas antes e depois (retorno: voltou,
+parcial, não voltou), a trajetória nas semanas 1-2 e 3-4 (voltou e manteve,
+voltou e recaiu, não voltou), contatos (`contatos_aluno`), retorno após o 1º
+contato e presença desde o último (`acompanhamento_alunos`). Grava também a
+trajetória por disciplina (`acompanhamento_disciplinas`), os alunos por curso e
+por disciplina (`acompanhamento_totais`) e a série semanal da tela de eficácia
+(`efeito_contatos_*`). Conta as aulas da turma do aluno (`turma_aulas`) até a
+última chamada da turma (`turma_ultima_aula`); sem turma identificada, usa a
+grade e a última chamada da disciplina no curso. Só lê o banco. Acionado pelas
+telas Eficácia dos alarmes e Resultados por curso → Gerar análise (opções
+`--semanas` e `--min-aulas`).
 
 ### `gerar_referencia_historica.py`
 Um semestre fechado (`AAAA/S`) analisado com a mesma regra de referência, para
@@ -285,8 +301,9 @@ do semestre atual, preenche também reprovação por falta e rematrícula em
 ### `risco_referencia.py`
 Módulo de apoio: a regra de referência de risco. Os três alarmes simulados com
 valores fixos (`REFERENCIA`, os padrões das regras) usando as funções de
-`gerar_alarmes.py`, a classe `Disciplina` (aulas, faltas, validade) e o
-retorno em 2 semanas. Funções puras, sem I/O.
+`gerar_alarmes.py`, a classe `Disciplina` (aulas, faltas, validade), o
+retorno em 2 semanas e a trajetória nas semanas 1-2 e 3-4 (`trajetoria_apos`).
+Funções puras, sem I/O.
 
 ### `importar_emails_professores.py`
 Atualiza os e-mails dos professores a partir de um CSV exportado do Moodle
@@ -309,6 +326,7 @@ remove prefixos de iniciais que o Moodle cola no início do nome.
 | `importar_grade.py` | Pipeline (6) | Grava turmas, grade e datas de aula |
 | `importar_chamadas.py` | Pipeline (7) | Grava última aula e histórico de chamadas por turma e por disciplina |
 | `gerar_alarmes.py` | Pipeline (8) | Calcula e grava alarmes de risco de evasão (com a turma) |
+| `gerar_episodios.py` | Pipeline (12, depois dos e-mails) | Episódios de alarme: resolvido, em observação, recaída e ações |
 | `paths.py` | Módulo de apoio | Caminhos padronizados do projeto |
 | `db.py` | Módulo de apoio | Conexão SQLite e schema |
 | `api_auth.py` | Módulo de apoio | Token OAuth e URLs da API |
@@ -322,7 +340,7 @@ remove prefixos de iniciais que o Moodle cola no início do nome.
 | `consulta_integrados_anual.py` | Manual (tela Configuração da API) | Busca os meses encerrados do ano letivo dos integrados |
 | `gerar_perda_vaga.py` | Manual (tela Perda de vaga) | Candidatos a perda de vaga |
 | `gerar_passe_livre.py` | Manual | Passe livre a partir da frequência mensal |
-| `gerar_efeito_contatos.py` | Manual (tela Efeito dos contatos) | Acompanhamento dos alunos em risco (regra de referência) e série semanal |
+| `gerar_efeito_contatos.py` | Manual (telas Eficácia e Resultados) | Acompanhamento dos alunos em risco, trajetória por aluno e disciplina, série semanal |
 | `gerar_referencia_historica.py` | Manual | Semestre fechado com a regra de referência: o "antes do MAPA" |
-| `risco_referencia.py` | Módulo de apoio | Regra de referência de risco e retorno em 2 semanas |
+| `risco_referencia.py` | Módulo de apoio | Regra de referência de risco, retorno em 2 semanas e trajetória |
 | `importar_emails_professores.py` | Manual | Atualiza e-mails de professores via CSV |

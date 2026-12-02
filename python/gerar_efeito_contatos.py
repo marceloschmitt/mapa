@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
 """Acompanhamento dos alunos em risco e efeito dos contatos (manual).
 
-So alunos/curso do semestre atual. Grava duas analises:
+So alunos/curso do semestre atual. Antes de tudo atualiza os episodios de
+alarme (gerar_episodios.py). Grava:
 
-1. Indicadores por aluno (acompanhamento_alunos), para a tela de eficacia.
-   "Em risco" e o primeiro alarme critico pela regra de referencia
-   (risco_referencia.py), simulada sobre as faltas do semestre; nao usa os
-   alarmes gravados, que seguem a configuracao do momento. Para cada aluno em
-   risco ou contatado: tipo e semana do risco, presenca nas 2 semanas antes e
-   depois (retorno: voltou, parcial, nao_voltou, sem_aulas), contatos
-   (contatos_aluno: primeiro, ultimo, dias do risco ao contato), retorno nas
-   2 semanas apos o primeiro contato e presenca desde o ultimo contato.
+1. Indicadores por aluno (acompanhamento_alunos), para as telas de eficacia e
+   de resultados. "Em risco" e o primeiro alarme critico real (tabela alarmes,
+   os mesmos da tela Alarmes). Para cada aluno em risco ou contatado: tipo e
+   semana do risco, presenca nas 2 semanas antes e depois (retorno: voltou,
+   parcial, nao_voltou, sem_aulas), trajetoria nas semanas 1-2 e 3-4
+   (voltou_manteve, voltou_recaiu, nao_voltou, sem_aulas), contatos
+   (contatos_aluno: primeiro, ultimo, dias do risco ao contato), retorno nas 2
+   semanas apos o primeiro contato e presenca desde o ultimo contato.
    Ingressante, auxilio estudantil e nivel do curso entram como recortes.
 
-2. Serie semanal (efeito_contatos_series/semanas), da tela antiga: faltas
-   semana a semana em torno do 1o e do 2o contato e, como comparacao, do
-   primeiro alarme critico gravado dos alunos ainda sem contato.
+2. A mesma trajetoria por disciplina (acompanhamento_disciplinas), a partir do
+   primeiro alarme critico de cada disciplina nos episodios, e os alunos por
+   curso e por disciplina (acompanhamento_totais).
+
+3. Serie semanal (efeito_contatos_series/semanas) da tela de eficacia: faltas
+   semana a semana em torno do 1o e do 2o contato da equipe e da comparacao.
 
 As aulas vem da turma do aluno (turma_aulas), limitadas a ultima chamada
 registrada da turma (turma_ultima_aula): dias sem chamada lancada nao contam,
@@ -44,6 +48,7 @@ from typing import Any, NamedTuple
 
 from api_auth import carregar_config_api
 from db import conectar, fechar
+from gerar_episodios import atualizar_episodios
 from risco_referencia import (
     SEMANAS_RETORNO,
     TIPOS,
@@ -53,6 +58,7 @@ from risco_referencia import (
     retorno_apos,
     semana_do_semestre,
     simular_alarmes,
+    trajetoria_apos,
 )
 
 CANAL_NAO_INFORMADO = "nao_informado"
@@ -69,6 +75,8 @@ Par = tuple[int, int]
 
 # Num mesmo dia com varios alarmes criticos, o tipo que vale (o de maior risco de evasao).
 PRIORIDADE_TIPO = ("faltas_4dias", "faltas_3semanas", "percentual_baixo")
+# Dias de aula minimos por janela de 2 semanas na trajetoria de uma disciplina so.
+MIN_AULAS_DISCIPLINA = 2
 
 
 class AlarmeCritico(NamedTuple):
@@ -130,6 +138,9 @@ def semestre_atual(cursor: Any) -> dict[str, Any] | None:
         "inicio": inicio,
         "cortes": cortes,
         "periodo": "",
+        # Chave do semestre nos episodios de alarme (alarme_episodios).
+        "data_inicial": str(ultima["data_inicial"] or ""),
+        "data_final": str(ultima["data_final"] or ""),
     }
 
 
@@ -517,12 +528,13 @@ def carregar_alunos(cursor: Any, semestre: dict[str, Any]) -> dict[Par, dict[str
                 faltas[(par, str(row[2]))].add(dia)
 
         disciplinas: dict[Par, list[Disciplina]] = defaultdict(list)
+        # Todas as disciplinas da ultima coleta do aluno, inclusive trancadas (denominador por disciplina).
+        codigos: dict[Par, set[str]] = defaultdict(set)
         for row in cursor.execute(
             """
-            SELECT aluno_id, curso_id, codigo_disciplina, id_turma
+            SELECT aluno_id, curso_id, codigo_disciplina, id_turma, COALESCE(TRIM(situacao), '')
             FROM frequencia_disciplina
             WHERE coleta_id = ?
-              AND (situacao IS NULL OR TRIM(situacao) = '')
             """,
             (coleta_id,),
         ).fetchall():
@@ -530,6 +542,9 @@ def carregar_alunos(cursor: Any, semestre: dict[str, Any]) -> dict[Par, dict[str
             if par not in pares:
                 continue
             codigo = str(row[2])
+            codigos[par].add(codigo)
+            if row[4]:
+                continue
             id_turma = int(row[3]) if row[3] is not None else None
             datas = ultima = None
             if id_turma is not None:
@@ -547,6 +562,7 @@ def carregar_alunos(cursor: Any, semestre: dict[str, Any]) -> dict[Par, dict[str
         for par in pares:
             alunos[par] = {
                 "disciplinas": disciplinas.get(par, []),
+                "codigos": codigos.get(par, set()),
                 "nivel": niveis.get(par[1]),
                 "ingressante": par in ingressantes,
                 "auxilio": par[0] in auxilio,
@@ -625,16 +641,21 @@ def montar_indicadores(
             "ultimo": None,
             "contato_retorno": (0, 0, None),
             "desde_contato": (0, 0),
+            "manteve": (0, 0),
+            "trajetoria": None,
         }
         if critico is not None:
             tipo, dia = critico
             aulas, faltas, classe = retorno_apos(disciplinas, dia)
+            _, manteve, trajetoria = trajetoria_apos(disciplinas, dia, corte)
             linha.update({
                 "risco_tipo": tipo,
                 "risco_data": dia,
                 "risco_semana": semana_do_semestre(inicio, dia),
                 "antes": presenca(disciplinas, dia - janela, dia - timedelta(days=1)),
                 "retorno": (aulas, faltas, classe if dia + janela <= corte else None),
+                "manteve": manteve,
+                "trajetoria": trajetoria,
             })
         if registros:
             primeiro, ultimo = registros[0], registros[-1]
@@ -651,14 +672,119 @@ def montar_indicadores(
     return linhas
 
 
+def carregar_criticos_disciplina(
+    cursor: Any,
+    semestre: dict[str, Any],
+) -> dict[tuple[Par, str], tuple[str, date]]:
+    """Primeiro alarme critico de cada aluno/curso em cada disciplina, dos episodios do semestre.
+
+    No mesmo dia, o tipo segue PRIORIDADE_TIPO. Alarmes do curso (sem disciplina) ficam de fora.
+    """
+    ordem = {tipo: i for i, tipo in enumerate(PRIORIDADE_TIPO)}
+    saida: dict[tuple[Par, str], tuple[str, date]] = {}
+    for row in cursor.execute(
+        """
+        SELECT aluno_id, curso_id, codigo_disciplina, tipo, primeiro_critico
+        FROM alarme_episodios
+        WHERE semestre_inicio = ? AND semestre_fim = ?
+          AND primeiro_critico IS NOT NULL
+          AND codigo_disciplina <> ''
+        """,
+        (semestre.get("data_inicial", ""), semestre.get("data_final", "")),
+    ).fetchall():
+        dia = data_local(row[4])
+        if dia is None:
+            continue
+        chave = ((int(row[0]), int(row[1])), str(row[2]))
+        tipo = str(row[3])
+        atual = saida.get(chave)
+        if atual is None or (dia, ordem.get(tipo, 99)) < (atual[1], ordem.get(atual[0], 99)):
+            saida[chave] = (tipo, dia)
+    return saida
+
+
+def montar_disciplinas(
+    alunos: dict[Par, dict[str, Any]],
+    criticos: dict[tuple[Par, str], tuple[str, date]],
+    corte: date,
+) -> list[dict[str, Any]]:
+    """Trajetoria (semanas 1-2 e 3-4 apos o alarme critico) so na disciplina do alarme.
+
+    Uma disciplina costuma ter um dia de aula por semana: o minimo por janela de 2
+    semanas e MIN_AULAS_DISCIPLINA (2), nao os 3 dias da conta por aluno.
+    """
+    linhas: list[dict[str, Any]] = []
+    for (par, codigo), (tipo, dia) in sorted(criticos.items()):
+        aluno = alunos.get(par)
+        if aluno is None:
+            continue
+        disciplina = next((d for d in aluno["disciplinas"] if d.codigo == codigo), None)
+        if disciplina is None:
+            continue
+        retorno, manteve, trajetoria = trajetoria_apos([disciplina], dia, corte, MIN_AULAS_DISCIPLINA)
+        linhas.append({
+            "par": par,
+            "codigo": codigo,
+            "risco_tipo": tipo,
+            "risco_data": dia,
+            "retorno": retorno,
+            "manteve": manteve,
+            "trajetoria": trajetoria,
+        })
+    return linhas
+
+
+def montar_totais(
+    alunos: dict[Par, dict[str, Any]],
+    nomes: dict[tuple[int, str], str],
+) -> list[tuple[int, str, str | None, int]]:
+    """(curso_id, codigo_disciplina, nome, alunos): por curso (codigo '') e por disciplina do curso.
+
+    Curso: alunos vistos no semestre (inclusive os que sairam). Disciplina: alunos
+    com a disciplina na ultima coleta em que apareceram (inclusive trancada).
+    """
+    por_curso: Counter[int] = Counter(par[1] for par in alunos)
+    por_disciplina: Counter[tuple[int, str]] = Counter(
+        (par[1], codigo) for par, aluno in alunos.items() for codigo in aluno.get("codigos", ())
+    )
+    totais: list[tuple[int, str, str | None, int]] = [
+        (curso_id, "", None, total) for curso_id, total in sorted(por_curso.items())
+    ]
+    totais.extend(
+        (curso_id, codigo, nomes.get((curso_id, codigo)), total)
+        for (curso_id, codigo), total in sorted(por_disciplina.items())
+    )
+    return totais
+
+
+def carregar_nomes_disciplinas(cursor: Any, coleta_id: int) -> dict[tuple[int, str], str]:
+    """Nome de cada disciplina por curso, na ultima coleta completa do semestre."""
+    nomes: dict[tuple[int, str], str] = {}
+    for row in cursor.execute(
+        """
+        SELECT curso_id, codigo_disciplina, disciplina
+        FROM frequencia_disciplina
+        WHERE coleta_id = ?
+        """,
+        (coleta_id,),
+    ).fetchall():
+        if row[2]:
+            nomes[(int(row[0]), str(row[1]))] = str(row[2])
+    return nomes
+
+
 def gravar_indicadores(
     cursor: Any,
     semestre: dict[str, Any],
     corte: date,
     total_alunos: int,
     linhas: list[dict[str, Any]],
+    disciplinas: list[dict[str, Any]] | None = None,
+    totais: list[tuple[int, str, str | None, int]] | None = None,
 ) -> int:
     """Substitui o acompanhamento anterior pelo novo."""
+    cursor.execute("DELETE FROM acompanhamento_disciplinas")
+    cursor.execute("DELETE FROM acompanhamento_totais")
     cursor.execute("DELETE FROM acompanhamento_alunos")
     cursor.execute("DELETE FROM acompanhamento_execucoes")
     cursor.execute(
@@ -683,8 +809,9 @@ def gravar_indicadores(
             total_contatos, primeiro_contato, primeiro_canal, dias_ate_contato,
             ultimo_contato, ultimo_canal, ultimo_falou, ultimo_motivo,
             contato_retorno_aulas, contato_retorno_faltas, contato_retorno,
-            desde_contato_aulas, desde_contato_faltas
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            desde_contato_aulas, desde_contato_faltas,
+            manteve_aulas, manteve_faltas, trajetoria
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             (
@@ -703,9 +830,32 @@ def gravar_indicadores(
                 l["ultimo"]["motivo"] if l["ultimo"] else None,
                 l["contato_retorno"][0], l["contato_retorno"][1], l["contato_retorno"][2],
                 l["desde_contato"][0], l["desde_contato"][1],
+                l.get("manteve", (0, 0))[0], l.get("manteve", (0, 0))[1], l.get("trajetoria"),
             )
             for l in linhas
         ],
+    )
+    cursor.executemany(
+        """
+        INSERT INTO acompanhamento_disciplinas (
+            execucao_id, aluno_id, curso_id, codigo_disciplina, risco_tipo, risco_data,
+            retorno_aulas, retorno_faltas, manteve_aulas, manteve_faltas, trajetoria
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            (
+                execucao_id, d["par"][0], d["par"][1], d["codigo"], d["risco_tipo"], d["risco_data"].isoformat(),
+                d["retorno"][0], d["retorno"][1], d["manteve"][0], d["manteve"][1], d["trajetoria"],
+            )
+            for d in disciplinas or []
+        ],
+    )
+    cursor.executemany(
+        """
+        INSERT INTO acompanhamento_totais (execucao_id, curso_id, codigo_disciplina, disciplina, total_alunos)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        [(execucao_id, curso_id, codigo, nome, total) for curso_id, codigo, nome, total in totais or []],
     )
     return execucao_id
 
@@ -839,6 +989,17 @@ def imprimir_indicadores(linhas: list[dict[str, Any]], total_alunos: int) -> Non
         )
 
 
+def imprimir_trajetorias(indicadores: list[dict[str, Any]], disciplinas: list[dict[str, Any]]) -> None:
+    """Voltou e manteve (semanas 1-2 e 3-4 apos o alarme critico), por aluno e por disciplina."""
+    for rotulo, linhas in (("Alunos", [l for l in indicadores if l["risco_tipo"]]), ("Disciplinas", disciplinas)):
+        contagem = Counter(l.get("trajetoria") or "aguardando" for l in linhas)
+        print(
+            f"{rotulo} com alarme critico: {len(linhas)}; "
+            + ", ".join(f"{nome} {contagem[nome]}" for nome in
+                        ("voltou_manteve", "voltou_recaiu", "nao_voltou", "sem_aulas", "aguardando"))
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Ponto de entrada."""
     parser = argparse.ArgumentParser(description="Acompanhamento dos alunos em risco e efeito dos contatos.")
@@ -865,6 +1026,14 @@ def main(argv: list[str] | None = None) -> int:
     inicio_execucao = time.monotonic()
     conn = conectar()
     cursor = conn.cursor()
+    # Episodios de alarme em dia (o pipeline ja faz a cada coleta): a trajetoria por
+    # disciplina usa o primeiro alarme critico de cada episodio.
+    try:
+        episodios = atualizar_episodios(conn)
+        if episodios.get("coletas"):
+            print(f"Episodios de alarme: {episodios['coletas']} coleta(s) nova(s) processada(s).")
+    except Exception as error:  # noqa: BLE001
+        print(f"Aviso: episodios de alarme nao atualizados ({error}).", file=sys.stderr)
     try:
         semestre = semestre_atual(cursor)
         if semestre is None:
@@ -881,7 +1050,9 @@ def main(argv: list[str] | None = None) -> int:
         registros = carregar_contatos_registros(cursor, semestre["inicio"])
         alarmes = carregar_alarmes_criticos(cursor, semestre["primeira_id"])
         indicadores = montar_indicadores(alunos, registros, semestre["inicio"], corte, alarmes)
-        gravar_indicadores(cursor, semestre, corte, len(alunos), indicadores)
+        disciplinas = montar_disciplinas(alunos, carregar_criticos_disciplina(cursor, semestre), corte)
+        totais = montar_totais(alunos, carregar_nomes_disciplinas(cursor, semestre["ultima_id"]))
+        gravar_indicadores(cursor, semestre, corte, len(alunos), indicadores, disciplinas, totais)
 
         contatos = carregar_contatos(cursor, semestre["inicio"])
         intervalo = intervalo_segundo_contato(contatos, alarmes)
@@ -903,6 +1074,7 @@ def main(argv: list[str] | None = None) -> int:
         fechar()
 
     imprimir_indicadores(indicadores, len(alunos))
+    imprimir_trajetorias(indicadores, disciplinas)
     imprimir_resumo(series, args.semanas, args.min_aulas)
     print(f"\nExecucao #{execucao_id} gravada em {time.monotonic() - inicio_execucao:.0f}s.")
     print("Tela: /index.php/acompanhamento")

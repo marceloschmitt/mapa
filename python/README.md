@@ -16,7 +16,8 @@ executar_coleta.py
   ├─ 8. gerar_alarmes.py
   ├─ 9. scripts/enviar_emails_chamadas.php       (PHP)
   ├─ 10. scripts/enviar_emails_alarmes_alunos.php (PHP)
-  └─ 11. scripts/enviar_emails_alarmes_staff.php  (PHP)
+  ├─ 11. scripts/enviar_emails_alarmes_staff.php  (PHP)
+  └─ 12. gerar_episodios.py   (com a coleta já completa; se falhar, a coleta continua valendo)
 ```
 
 ```bash
@@ -110,6 +111,7 @@ continuam com o semestre. Detalhes em
 | 9 | `enviar_emails_chamadas.php` | Avisa chamadas em atraso (2+ dias), um e-mail por turma aos professores dela | BD + `.env` (`EMAIL_SEND`) | BD (`turma_chamada_emails`; `chamada_emails` sem turma) + e-mail SMTP |
 | 10 | `enviar_emails_alarmes_alunos.php` | E-mails de acolhimento aos alunos (alarmes críticos) | BD + `.env` | BD (`alarme_emails`, `alarmes`) + SMTP |
 | 11 | `enviar_emails_alarmes_staff.php` | Resumos a professores (os da turma do aluno) e coordenadores | BD + `.env` | BD (`alarme_emails.staff_avisado_em`) + SMTP |
+| 12 | `gerar_episodios.py` | Episódios de alarme: aplica as coletas completas ainda não vistas (mesmo episódio se sumiu menos de 14 dias; resolvido com 14 dias fora e aulas lançadas; recaída) e reconta as ações de cada episódio. `--refazer` recalcula o semestre atual | BD (`alarmes`, `turma_aulas`, `turma_ultima_aula`, `frequencia_*`, `alunos_trancados`, `alarme_config_historico`, `contatos_aluno`, `contato_alarmes`) | BD (`alarme_episodios`, `configuracoes.episodios_ultima_coleta`) |
 
 ---
 
@@ -133,9 +135,9 @@ Usados pelos programas acima; não entram na lista do `executar_coleta.py`.
 | `gerar_perda_vaga.py` | Manual (tela Perda de vaga → Gerar análise): candidatos a perda de vaga (2 semestres anteriores) → BD; usa `resposta_matriculas_AAAA_S.json` como cache |
 | `gerar_passe_livre.py` | Manual: ATIVO/FORMANDO do semestre atual × frequência **mensal** (`frequencia_periodo`) dos **3 semestres anteriores** → BD (`passe_livre_*`), sem JSON. Trancadas (`ausencias_especiais`) → `situacao`; % total do curso = valor da API. Só apaga os semestres que regenera. Opção `--semestres N` (padrão 3). |
 | `importar_emails_professores.py` | Manual: e-mails dos professores a partir de CSV do Moodle (`data/Users.csv`) |
-| `gerar_efeito_contatos.py` | Manual (tela Efeito dos contatos → Gerar análise): acompanhamento dos alunos em risco pela regra de referência (tipo e semana do risco, retorno em 2 semanas, contatos, presença desde o último contato) → BD (`acompanhamento_*`); e a série semanal da tela antiga → BD (`efeito_contatos_*`). Opções `--semanas` (padrão 2) e `--min-aulas` (padrão 3). |
+| `gerar_efeito_contatos.py` | Manual (telas Eficácia dos alarmes e Resultados por curso → Gerar análise): atualiza os episódios e grava o acompanhamento dos alunos com alarme crítico (tipo e semana do risco, retorno em 2 semanas, trajetória nas semanas 1-2 e 3-4, contatos, presença desde o último contato) → BD (`acompanhamento_alunos`); a trajetória por disciplina e os alunos por curso e disciplina → BD (`acompanhamento_disciplinas`, `acompanhamento_totais`); e a série semanal da tela de eficácia → BD (`efeito_contatos_*`). Opções `--semanas` (padrão 2) e `--min-aulas` (padrão 3). |
 | `gerar_referencia_historica.py` | Manual: um semestre fechado (`AAAA/S`) com a regra de referência: faltas por dia da API (status a status, mês a mês; cache `resposta_intervalo_AAAA_S.json`), aulas e situação final das matrículas do período, rematrícula das matrículas do seguinte → BD (`referencia_historica_alunos`, sem identificar o aluno). No semestre que acabou de fechar, leva reprovação por falta e rematrícula para `acompanhamento_alunos`. Opções `--sem-api`, `--inicio`, `--fim`. |
-| `risco_referencia.py` | Regra de referência de risco: os três alarmes simulados com os valores padrão fixos (`REFERENCIA`), `Disciplina` (aulas, faltas, validade), retorno em 2 semanas (`voltou` ≥ 75%, `parcial`, `nao_voltou`, `sem_aulas`). Funções puras, usadas pelos dois scripts acima. |
+| `risco_referencia.py` | Regra de referência de risco: os três alarmes simulados com os valores padrão fixos (`REFERENCIA`), `Disciplina` (aulas, faltas, validade), retorno em 2 semanas (`voltou` ≥ 75%, `parcial`, `nao_voltou`, `sem_aulas`) e trajetória nas semanas 1-2 e 3-4 (`voltou_manteve`, `voltou_recaiu`, `nao_voltou`, `sem_aulas`). Funções puras, usadas pelos dois scripts acima. |
 
 ---
 
@@ -151,6 +153,8 @@ php tests/php/efeito_contatos_test.php         # números da tela Efeito dos con
 php tests/php/coleta_status_test.php           # coleta completa x falhou e aviso no portal
 php tests/php/contatos_test.php                # contatos, encerrar caso, e-mail que não encerra, histórico de regras
 php tests/php/acompanhamento_test.php          # funil, referência histórica e comparação com margem
+php tests/php/resolvidas_test.php              # alertas resolvidos por episódio (observação, parcial, recaída, ações)
+php tests/php/resultados_test.php              # tela Resultados por curso (por curso, disciplina, antes do MAPA)
 ```
 
 | Arquivo | O que cobre |
@@ -168,3 +172,7 @@ php tests/php/acompanhamento_test.php          # funil, referência histórica e
 | `tests/php/contatos_test.php` | Cópia do histórico pelo lado PHP; validação do formulário (data futura, mais de 60 dias, canal, motivo); resumo do último contato; um envio = um contato; encerrar alarme e caso; e-mail não encerra e não se repete no episódio; histórico da configuração de alarmes |
 | `python/tests/test_risco_referencia.py` | Regra de referência: contagem de aulas/faltas até a validade; 3 semanas sem vir, frequência baixa (carência) e dias seguidos de falta; tipo mais grave no mesmo dia; a regra não lê a configuração do banco; classes de retorno; indicadores por aluno (risco, antes/depois, contatos, retorno não medido); recortes de `carregar_alunos` (ingressante, auxílio, saiu, última chamada) |
 | `tests/php/acompanhamento_test.php` | Comparação com margem de 95% e selos (melhor, pior, incerto, poucos); funil em risco → contatados → retorno medido, com mediana dos dias e filtros; referência histórica sem MAPA por situação |
+| `python/tests/test_episodios.py` | Episódios de alarme: só decide com 14 dias fora; trancou, regra mudou, saiu e sem aulas (continua em observação); ausência curta = mesmo episódio; resolvido e recaída; severidade; fim de semestre; no banco, os desfechos de cada caso, incremental igual a refazer, coleta que falhou, volta depois de 14 dias sem coleta no meio, ações ligadas pela chave ou sem vínculo e contato retroativo; chave copiada para os vínculos antigos |
+| `python/tests/test_resultados.py` | Trajetória nas semanas 1-2 e 3-4 (voltou e manteve, recaiu, não voltou, aguardando as 4 semanas, mínimo da disciplina semanal); trajetória por aluno e por disciplina; alunos por curso e disciplina; 1º crítico por disciplina a partir dos episódios; gravação das tabelas novas |
+| `tests/php/resolvidas_test.php` | Alertas resolvidos por episódio: resolvidos e em observação, parcial com outro tipo ativo, recaída, ação no 1º mês não conta, ações ligadas pela chave ou sem vínculo (não as de outra disciplina, outro tipo ou depois que o alarme sumiu), escopo do professor, trancado sai; página com datas, ações, reenvio e canal certo |
+| `tests/php/resultados_test.php` | Resultados por curso: alarme crítico por 100 alunos, contato da equipe e dias, voltou e manteve, recaída, reprovação por falta; disciplinas do curso; antes do MAPA; alarmes por tipo e ações até resolver; página do admin e menu oculto para os outros perfis |

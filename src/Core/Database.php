@@ -115,6 +115,10 @@ class Database
             'CREATE TABLE IF NOT EXISTS contato_alarmes (
                 contato_id INTEGER NOT NULL,
                 alarme_id INTEGER NOT NULL,
+                aluno_id INTEGER,
+                curso_id INTEGER,
+                codigo_disciplina TEXT,
+                tipo TEXT,
                 PRIMARY KEY (contato_id, alarme_id),
                 FOREIGN KEY (contato_id) REFERENCES contatos_aluno(id) ON DELETE CASCADE
              )'
@@ -123,6 +127,19 @@ class Database
             'CREATE INDEX IF NOT EXISTS idx_contato_alarmes_alarme
              ON contato_alarmes(alarme_id)'
         );
+        // Chave do alarme no vínculo (a linha de alarmes some quando a coleta é regenerada).
+        self::ensureColumn('contato_alarmes', 'aluno_id', 'INTEGER');
+        self::ensureColumn('contato_alarmes', 'curso_id', 'INTEGER');
+        self::ensureColumn('contato_alarmes', 'codigo_disciplina', 'TEXT');
+        self::ensureColumn('contato_alarmes', 'tipo', 'TEXT');
+        self::$connection->exec(
+            'CREATE INDEX IF NOT EXISTS idx_contato_alarmes_chave
+             ON contato_alarmes(aluno_id, curso_id, codigo_disciplina, tipo)'
+        );
+        self::ensureColumn('acompanhamento_alunos', 'manteve_aulas', 'INTEGER NOT NULL DEFAULT 0');
+        self::ensureColumn('acompanhamento_alunos', 'manteve_faltas', 'INTEGER NOT NULL DEFAULT 0');
+        self::ensureColumn('acompanhamento_alunos', 'trajetoria', 'TEXT');
+        self::ensureColumn('referencia_historica_alunos', 'trajetoria', 'TEXT');
         self::$connection->exec(
             'CREATE INDEX IF NOT EXISTS idx_frequencia_disciplina_turma
              ON frequencia_disciplina(coleta_id, id_turma)'
@@ -147,7 +164,40 @@ class Database
         self::ensureColumn('aluno_cursos', 'modalidade_ingresso', 'TEXT');
         self::migrarContatosAluno();
         self::migrarContatoAlarmesDeEmails();
+        self::preencherChaveContatoAlarmes();
         self::migrarAlarmesSemVisualizado();
+    }
+
+    /**
+     * Copia uma vez a chave do alarme (aluno, curso, disciplina, tipo) para os
+     * vínculos antigos de contato_alarmes, enquanto a linha de alarmes ainda
+     * existe. Mesmo SQL de python/db.py: quem abrir o banco primeiro preenche.
+     */
+    private static function preencherChaveContatoAlarmes(): void
+    {
+        $chave = 'contato_alarmes_chave_preenchida';
+        $feito = self::$connection->prepare('SELECT 1 FROM configuracoes WHERE chave = :chave');
+        $feito->execute(['chave' => $chave]);
+        if ($feito->fetchColumn() !== false) {
+            return;
+        }
+
+        self::$connection->exec(
+            'UPDATE contato_alarmes
+             SET aluno_id = (SELECT a.aluno_id FROM alarmes a WHERE a.id = contato_alarmes.alarme_id),
+                 curso_id = (SELECT a.curso_id FROM alarmes a WHERE a.id = contato_alarmes.alarme_id),
+                 codigo_disciplina = (SELECT a.codigo_disciplina FROM alarmes a WHERE a.id = contato_alarmes.alarme_id),
+                 tipo = (SELECT a.tipo FROM alarmes a WHERE a.id = contato_alarmes.alarme_id)
+             WHERE tipo IS NULL
+               AND EXISTS (SELECT 1 FROM alarmes a WHERE a.id = contato_alarmes.alarme_id)'
+        );
+        $marca = self::$connection->prepare(
+            'INSERT INTO configuracoes (chave, valor, descricao) VALUES (:chave, \'1\', :descricao)'
+        );
+        $marca->execute([
+            'chave' => $chave,
+            'descricao' => 'Chave do alarme copiada para os vínculos antigos de contato_alarmes',
+        ]);
     }
 
     /**
@@ -255,8 +305,10 @@ class Database
              WHERE ae.alarme_ids IS NOT NULL AND TRIM(ae.alarme_ids) <> \'\''
         );
         $insert = self::$connection->prepare(
-            'INSERT OR IGNORE INTO contato_alarmes (contato_id, alarme_id)
-             VALUES (:contato_id, :alarme_id)'
+            'INSERT OR IGNORE INTO contato_alarmes (contato_id, alarme_id, aluno_id, curso_id, codigo_disciplina, tipo)
+             SELECT :contato_id, :alarme_id, a.aluno_id, a.curso_id, a.codigo_disciplina, a.tipo
+             FROM (SELECT 1) AS um
+             LEFT JOIN alarmes a ON a.id = :alarme_busca'
         );
         foreach ($linhas as $row) {
             $contatoId = (int)$row['contato_id'];
@@ -268,6 +320,7 @@ class Database
                 $insert->execute([
                     'contato_id' => $contatoId,
                     'alarme_id' => $alarmeId,
+                    'alarme_busca' => $alarmeId,
                 ]);
             }
         }

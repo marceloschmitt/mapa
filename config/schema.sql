@@ -441,16 +441,79 @@ CREATE INDEX IF NOT EXISTS idx_contatos_aluno_aluno
     ON contatos_aluno(aluno_id, curso_id, data_contato);
 
 -- Alarmes cobertos por um contato/ação (snapshot histórico; alarme_id sem FK
--- porque alarmes podem sumir com a coleta).
+-- porque alarmes podem sumir com a coleta). A chave do alarme (aluno_id, curso_id,
+-- codigo_disciplina, tipo) é gravada junto: a linha de alarmes é apagada e recriada
+-- quando a coleta é regenerada, e a ação continua ligada ao alarme pela chave.
+-- O índice da chave é criado nas migrações (bancos antigos ganham as colunas depois).
 CREATE TABLE IF NOT EXISTS contato_alarmes (
     contato_id INTEGER NOT NULL,
     alarme_id INTEGER NOT NULL,
+    aluno_id INTEGER,
+    curso_id INTEGER,
+    codigo_disciplina TEXT,
+    tipo TEXT,
     PRIMARY KEY (contato_id, alarme_id),
     FOREIGN KEY (contato_id) REFERENCES contatos_aluno(id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_contato_alarmes_alarme
     ON contato_alarmes(alarme_id);
+
+-- Episódios de alarme (python/gerar_episodios.py): a sequência de coletas completas
+-- em que o mesmo alarme (aluno, curso, disciplina, tipo) aparece, no semestre
+-- (semestre_inicio/semestre_fim = data_inicial/data_final das coletas).
+-- Sumiu por menos de 14 dias e voltou = o mesmo episódio. Ficou 14 dias ou mais fora,
+-- com pelo menos 3 aulas com chamada lançada nesse período e o aluno ainda cursando =
+-- resolvido (fim = dia em que sumiu). Voltou depois de resolvido = novo episódio
+-- (recaida = 1) e o anterior fica com recaiu = 1 (recaiu_em = dia em que voltou).
+-- status: ativo (está na última coleta) | observacao (sumiu há menos de 14 dias, ou
+-- ainda sem aulas para confirmar) | encerrado (ver desfecho). desfecho: resolvido,
+-- trancou, saiu (aluno ou disciplina fora da coleta), regra_mudou (a regra do tipo foi
+-- desligada ou alterada quando sumiu) ou fim_semestre. primeiro_critico = dia da 1a
+-- coleta do episódio com severidade crítica. acoes_*: contatos ligados ao alarme no
+-- episódio (automáticas = e-mail automático; equipe = todo o resto), recontados a cada
+-- rodada porque contatos podem ser registrados com data retroativa.
+CREATE TABLE IF NOT EXISTS alarme_episodios (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    semestre_inicio TEXT NOT NULL DEFAULT '',
+    semestre_fim TEXT NOT NULL DEFAULT '',
+    aluno_id INTEGER NOT NULL,
+    curso_id INTEGER NOT NULL,
+    codigo_disciplina TEXT NOT NULL DEFAULT '',
+    disciplina TEXT,
+    tipo TEXT NOT NULL,
+    id_turma INTEGER,
+    numero INTEGER NOT NULL DEFAULT 1,
+    inicio TEXT NOT NULL,
+    coleta_inicio INTEGER NOT NULL,
+    ultima_presenca TEXT NOT NULL,
+    coleta_ultima INTEGER NOT NULL,
+    severidade_max TEXT NOT NULL DEFAULT 'alto',
+    primeiro_critico TEXT,
+    status TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'observacao', 'encerrado')),
+    ausente_desde TEXT,
+    coleta_ausente INTEGER,
+    desfecho TEXT CHECK (desfecho IS NULL OR desfecho IN ('resolvido', 'trancou', 'saiu', 'regra_mudou', 'fim_semestre')),
+    fim TEXT,
+    recaida INTEGER NOT NULL DEFAULT 0,
+    recaiu INTEGER NOT NULL DEFAULT 0,
+    recaiu_em TEXT,
+    aulas_ausente INTEGER NOT NULL DEFAULT 0,
+    acoes_auto INTEGER NOT NULL DEFAULT 0,
+    acoes_equipe INTEGER NOT NULL DEFAULT 0,
+    primeira_acao TEXT,
+    primeira_acao_equipe TEXT,
+    atualizado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (aluno_id) REFERENCES alunos(id) ON DELETE CASCADE,
+    FOREIGN KEY (curso_id) REFERENCES cursos(id) ON DELETE CASCADE,
+    UNIQUE (semestre_inicio, semestre_fim, aluno_id, curso_id, codigo_disciplina, tipo, numero)
+);
+
+CREATE INDEX IF NOT EXISTS idx_alarme_episodios_semestre
+    ON alarme_episodios(semestre_fim, semestre_inicio, status, desfecho);
+
+CREATE INDEX IF NOT EXISTS idx_alarme_episodios_aluno
+    ON alarme_episodios(aluno_id, curso_id, codigo_disciplina);
 
 -- Historico de e-mails de aviso ao staff (max. 1 por destinatario a cada 7 dias).
 CREATE TABLE IF NOT EXISTS staff_alarme_emails (
@@ -648,6 +711,9 @@ CREATE TABLE IF NOT EXISTS acompanhamento_execucoes (
 -- contato. desde_contato_*: do dia seguinte ao ultimo contato ate a data dos dados.
 -- rep_falta / rematriculou: preenchidos no fechamento do semestre
 -- (gerar_referencia_historica.py); NULL ate la.
+-- manteve_*: presenca nas semanas 3 e 4 apos o risco. trajetoria (so com as 4 semanas
+-- nos dados): voltou_manteve (75% ou mais nas duas janelas de 2 semanas), voltou_recaiu
+-- (voltou nas semanas 1-2 e caiu nas 3-4), nao_voltou, sem_aulas; NULL ate la.
 CREATE TABLE IF NOT EXISTS acompanhamento_alunos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     execucao_id INTEGER NOT NULL,
@@ -680,6 +746,9 @@ CREATE TABLE IF NOT EXISTS acompanhamento_alunos (
     desde_contato_faltas INTEGER NOT NULL DEFAULT 0,
     rep_falta INTEGER,
     rematriculou INTEGER,
+    manteve_aulas INTEGER NOT NULL DEFAULT 0,
+    manteve_faltas INTEGER NOT NULL DEFAULT 0,
+    trajetoria TEXT,
     FOREIGN KEY (execucao_id) REFERENCES acompanhamento_execucoes(id) ON DELETE CASCADE,
     FOREIGN KEY (aluno_id) REFERENCES alunos(id) ON DELETE CASCADE,
     FOREIGN KEY (curso_id) REFERENCES cursos(id) ON DELETE CASCADE
@@ -688,12 +757,49 @@ CREATE TABLE IF NOT EXISTS acompanhamento_alunos (
 CREATE INDEX IF NOT EXISTS idx_acompanhamento_alunos_execucao
     ON acompanhamento_alunos(execucao_id, curso_id);
 
+-- A mesma trajetoria por disciplina: alunos com alarme critico na disciplina
+-- (primeiro_critico dos episodios dela), presenca so nela nas semanas 1-2 e 3-4.
+CREATE TABLE IF NOT EXISTS acompanhamento_disciplinas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    execucao_id INTEGER NOT NULL,
+    aluno_id INTEGER NOT NULL,
+    curso_id INTEGER NOT NULL,
+    codigo_disciplina TEXT NOT NULL,
+    risco_tipo TEXT NOT NULL,
+    risco_data TEXT NOT NULL,
+    retorno_aulas INTEGER NOT NULL DEFAULT 0,
+    retorno_faltas INTEGER NOT NULL DEFAULT 0,
+    manteve_aulas INTEGER NOT NULL DEFAULT 0,
+    manteve_faltas INTEGER NOT NULL DEFAULT 0,
+    trajetoria TEXT,
+    FOREIGN KEY (execucao_id) REFERENCES acompanhamento_execucoes(id) ON DELETE CASCADE,
+    FOREIGN KEY (aluno_id) REFERENCES alunos(id) ON DELETE CASCADE,
+    FOREIGN KEY (curso_id) REFERENCES cursos(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_acompanhamento_disciplinas_execucao
+    ON acompanhamento_disciplinas(execucao_id, curso_id, codigo_disciplina);
+
+-- Alunos no semestre por curso (codigo_disciplina = '') e por disciplina do curso:
+-- o denominador de "alarme critico por 100 alunos".
+CREATE TABLE IF NOT EXISTS acompanhamento_totais (
+    execucao_id INTEGER NOT NULL,
+    curso_id INTEGER NOT NULL,
+    codigo_disciplina TEXT NOT NULL DEFAULT '',
+    disciplina TEXT,
+    total_alunos INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (execucao_id, curso_id, codigo_disciplina),
+    FOREIGN KEY (execucao_id) REFERENCES acompanhamento_execucoes(id) ON DELETE CASCADE,
+    FOREIGN KEY (curso_id) REFERENCES cursos(id) ON DELETE CASCADE
+);
+
 -- Referencia historica (gerar_referencia_historica.py): um semestre fechado,
 -- uma linha por aluno/curso com disciplinas semestrais, sem identificar o aluno.
 -- Os alarmes sao os mesmos simulados pela regra de referencia; com_mapa = 1 nos
 -- semestres em que houve contatos do MAPA. presenca_inicio = % de presenca nas 4
 -- primeiras semanas. rematriculou = NULL quando o semestre seguinte ainda nao
--- tem matriculas. Regerar um periodo apaga e regrava as linhas dele.
+-- tem matriculas. trajetoria: a mesma de acompanhamento_alunos (semanas 1-2 e 3-4).
+-- Regerar um periodo apaga e regrava as linhas dele.
 CREATE TABLE IF NOT EXISTS referencia_historica_alunos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     periodo TEXT NOT NULL,
@@ -710,6 +816,7 @@ CREATE TABLE IF NOT EXISTS referencia_historica_alunos (
     reprovou INTEGER NOT NULL DEFAULT 0,
     rematriculou INTEGER,
     concluiu INTEGER NOT NULL DEFAULT 0,
+    trajetoria TEXT,
     gerado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 

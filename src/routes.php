@@ -23,6 +23,7 @@ use Mapa\Controllers\DisciplinasSemCursoController;
 use Mapa\Controllers\DisciplinasTrancadasController;
 use Mapa\Controllers\PerdaVagaController;
 use Mapa\Controllers\PasseLivreController;
+use Mapa\Controllers\ResultadosController;
 use Mapa\Controllers\UserController;
 use Mapa\Core\Router;
 
@@ -62,6 +63,8 @@ return static function (Router $router): void {
     $router->post('/acompanhamento/contato', [AcompanhamentoController::class, 'contato']);
     $router->get('/acompanhamento/exportar', [AcompanhamentoController::class, 'exportar']);
     $router->post('/acompanhamento/gerar', [AcompanhamentoController::class, 'gerar']);
+    $router->get('/resultados', [ResultadosController::class, 'index']);
+    $router->post('/resultados/gerar', [ResultadosController::class, 'gerar']);
     $router->get('/efeito-contatos', [EfeitoContatosController::class, 'index']);
     $router->post('/efeito-contatos/gerar', [EfeitoContatosController::class, 'gerar']);
     $router->get('/modalidade-ingresso', [ModalidadeIngressoController::class, 'index']);

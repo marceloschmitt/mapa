@@ -53,6 +53,7 @@ class AlarmeController extends Controller
             'statusFiltro' => $statusFiltro,
             'diasNaoTratado' => AnalyticsRepository::DIAS_NAO_TRATADO,
             'mesesAulasResolvido' => AnalyticsRepository::MESES_AULAS_RESOLVIDO,
+            'diasConfirmacao' => AnalyticsRepository::DIAS_CONFIRMACAO_RESOLVIDO,
             'periodoAtual' => trim((string)((new ConfigRepository())->get(ConfigRepository::API_PERIODO_LETIVO) ?? '')),
             'dadosFrequenciaCorrente' => [],
             'rotulosContato' => ContatoRepository::CANAIS,
@@ -438,50 +439,77 @@ class AlarmeController extends Controller
     }
 
     /**
-     * Junta linhas envio×alarme em uma chave com lista cronológica de envios.
+     * Junta as linhas ação×episódio em um alarme por episódio, com a lista
+     * cronológica das ações. Cada ação leva o rótulo do canal; e-mails automáticos
+     * depois do primeiro do episódio são reenvios (a cada 14 dias). O alarme leva
+     * os dados do episódio (resolvido ou em observação, desde quando sumiu, se voltou
+     * depois) e as contagens de ações automáticas e da equipe.
      *
      * @param list<array<string, mixed>> $linhas
      * @return list<array<string, mixed>>
      */
     private function agruparEnviosResolvidos(array $linhas): array
     {
-        $porChave = [];
+        $porEpisodio = [];
         foreach ($linhas as $linha) {
-            $chave = (int)$linha['aluno_id']
-                . '|' . (int)$linha['curso_id']
-                . '|' . trim((string)($linha['codigo_disciplina'] ?? ''))
-                . '|' . (string)$linha['tipo'];
-            $envio = [
-                'alarme_email_id' => (int)($linha['alarme_email_id'] ?? 0),
-                'enviado_em' => (string)($linha['enviado_em'] ?? ''),
-                'canal' => (string)($linha['canal_email'] ?? 'email_automatico'),
-                'coleta_id' => (int)($linha['coleta_id'] ?? 0),
-                'alarme_id' => (int)($linha['id'] ?? 0),
-                'severidade' => (string)($linha['severidade'] ?? ''),
-                'mensagem' => (string)($linha['mensagem'] ?? ''),
-                'detalhe_json' => (string)($linha['detalhe_json'] ?? ''),
-            ];
-            if (!isset($porChave[$chave])) {
+            $chave = (int)($linha['episodio_id'] ?? 0);
+            $contatoId = (int)($linha['alarme_email_id'] ?? 0);
+            if (!isset($porEpisodio[$chave])) {
                 $alarme = $linha;
-                unset($alarme['alarme_email_id'], $alarme['enviado_em'], $alarme['canal_email']);
+                unset(
+                    $alarme['alarme_email_id'], $alarme['enviado_em'], $alarme['canal_email'],
+                    $alarme['origem_contato'], $alarme['acao_valida'], $alarme['snapshot_alarme_id'],
+                    $alarme['snapshot_severidade'], $alarme['snapshot_mensagem'], $alarme['snapshot_detalhe_json']
+                );
                 $statusCaso = (string)($linha['status_caso'] ?? 'resolvido');
                 $alarme['status_caso'] = $statusCaso === 'parcialmente_resolvido'
                     ? 'parcialmente_resolvido'
                     : 'resolvido';
-                $alarme['envios'] = [$envio];
-                $porChave[$chave] = $alarme;
+                $alarme['episodio'] = [
+                    'id' => $chave,
+                    'numero' => (int)($linha['episodio_numero'] ?? 1),
+                    'status' => (string)($linha['episodio_status'] ?? ''),
+                    'inicio' => (string)($linha['episodio_inicio'] ?? ''),
+                    'ausente_desde' => (string)($linha['episodio_ausente_desde'] ?? ''),
+                    'fim' => (string)($linha['episodio_fim'] ?? ''),
+                    'recaida' => (int)($linha['episodio_recaida'] ?? 0) === 1,
+                    'recaiu' => (int)($linha['episodio_recaiu'] ?? 0) === 1,
+                    'recaiu_em' => (string)($linha['episodio_recaiu_em'] ?? ''),
+                    'acoes_auto' => 0,
+                    'acoes_equipe' => 0,
+                ];
+                $alarme['envios'] = [];
+                $porEpisodio[$chave] = $alarme;
+            }
+            if ($contatoId > 0 && isset($porEpisodio[$chave]['envios'][$contatoId])) {
                 continue;
             }
-            $porChave[$chave]['envios'][] = $envio;
-            // Mantém o snapshot mais recente no nível do alarme (última evolução).
-            $porChave[$chave]['id'] = $envio['alarme_id'];
-            $porChave[$chave]['coleta_id'] = $envio['coleta_id'];
-            $porChave[$chave]['severidade'] = $envio['severidade'];
-            $porChave[$chave]['mensagem'] = $envio['mensagem'];
-            $porChave[$chave]['detalhe_json'] = $envio['detalhe_json'];
+            $canal = (string)($linha['canal_email'] ?? 'email_automatico');
+            $automatico = $canal === 'email_automatico';
+            $rotulo = ContatoRepository::ROTULOS_CANAL[$canal] ?? $canal;
+            if ($automatico && $porEpisodio[$chave]['episodio']['acoes_auto'] > 0) {
+                $rotulo .= ' (reenvio)';
+            }
+            $porEpisodio[$chave]['episodio'][$automatico ? 'acoes_auto' : 'acoes_equipe']++;
+            $porEpisodio[$chave]['envios'][$contatoId > 0 ? $contatoId : count($porEpisodio[$chave]['envios'])] = [
+                'alarme_email_id' => $contatoId,
+                'enviado_em' => (string)($linha['enviado_em'] ?? ''),
+                'canal' => $canal,
+                'rotulo' => $rotulo,
+                'equipe' => !$automatico,
+                'alarme_id' => (int)($linha['snapshot_alarme_id'] ?? 0),
+                'severidade' => (string)($linha['snapshot_severidade'] ?? ''),
+                'mensagem' => (string)($linha['snapshot_mensagem'] ?? ''),
+                'detalhe_json' => (string)($linha['snapshot_detalhe_json'] ?? ''),
+            ];
         }
 
-        return array_values($porChave);
+        foreach ($porEpisodio as &$alarme) {
+            $alarme['envios'] = array_values($alarme['envios']);
+        }
+        unset($alarme);
+
+        return array_values($porEpisodio);
     }
 
     /** Prioridade visual: não tratado > aberto > tratado. */

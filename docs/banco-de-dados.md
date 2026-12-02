@@ -338,15 +338,66 @@ contato **não encerra** o caso. Na primeira abertura do banco, copia os e-mails
 
 **Índice:** `idx_contatos_aluno_aluno` em `(aluno_id, curso_id, data_contato)`.
 
+Cada e-mail enviado é um contato. `alarme_emails` guarda um envio por coleta e aluno; se
+sai outro e-mail na mesma coleta (o automático e depois o botão, por exemplo), o contato
+anterior fica como estava e o vínculo `alarme_email_id` passa para o contato novo.
+
+---
+
+### `contato_alarmes`
+
+Alarmes cobertos por cada contato (o e-mail lista os alarmes; o contato registrado na
+tela cobre os alarmes do aluno, ou só os da disciplina, na coleta).
+
+| Coluna | Tipo | Obrigatório | Descrição |
+|--------|------|-------------|-----------|
+| `contato_id` | INTEGER | sim (FK) | → `contatos_aluno.id` (apaga junto) |
+| `alarme_id` | INTEGER | sim | Linha de `alarmes` na coleta da ação (sem FK: some quando a coleta é regenerada) |
+| `aluno_id`, `curso_id`, `codigo_disciplina`, `tipo` | — | não | Chave do alarme, gravada junto: liga a ação ao alarme mesmo depois que a linha some |
+
+**Índices:** `idx_contato_alarmes_alarme` em `(alarme_id)`; `idx_contato_alarmes_chave` em
+`(aluno_id, curso_id, codigo_disciplina, tipo)` (criado na migração). Os vínculos antigos
+recebem a chave uma vez, na primeira abertura do banco, enquanto a linha de alarmes existe.
+
+---
+
+### `alarme_episodios`
+
+Episódios de alarme (`python/gerar_episodios.py`, no fim de cada coleta): a sequência de
+coletas completas em que o mesmo alarme (aluno, curso, disciplina, tipo) aparece no
+semestre. Base da lista de **Alertas resolvidos** e da tela **Resultados por curso**.
+Detalhes e regras: [resultados-alarmes.md](resultados-alarmes.md).
+
+| Coluna | Tipo | Obrigatório | Descrição |
+|--------|------|-------------|-----------|
+| `semestre_inicio`, `semestre_fim` | TEXT | sim | `data_inicial` e `data_final` das coletas (o semestre) |
+| `aluno_id`, `curso_id`, `codigo_disciplina`, `tipo` | — | sim | Chave do alarme (`codigo_disciplina` vazio = alarme do curso) |
+| `disciplina`, `id_turma` | — | não | Da última coleta com o alarme |
+| `numero` | INTEGER | sim | 1º, 2º… episódio da chave no semestre |
+| `inicio`, `coleta_inicio` | — | sim | Primeira coleta do episódio |
+| `ultima_presenca`, `coleta_ultima` | — | sim | Última coleta em que o alarme estava |
+| `severidade_max`, `primeiro_critico` | TEXT | — | Maior severidade; dia da 1ª coleta crítica (nulo = nunca crítico) |
+| `status` | TEXT | sim | `ativo` (na última coleta), `observacao` (sumiu e ainda não confirmou), `encerrado` |
+| `ausente_desde`, `coleta_ausente` | — | não | Primeira coleta sem o alarme |
+| `desfecho` | TEXT | não | `resolvido`, `trancou`, `saiu`, `regra_mudou` ou `fim_semestre` |
+| `fim` | TEXT | não | Dia em que sumiu (encerrado) |
+| `recaida`, `recaiu`, `recaiu_em` | — | sim | Começou depois de um resolvido; resolvido que voltou (e quando) |
+| `aulas_ausente` | INTEGER | sim | Dias de aula com chamada lançada enquanto ausente (na última avaliação) |
+| `acoes_auto`, `acoes_equipe`, `primeira_acao`, `primeira_acao_equipe` | — | — | Ações no episódio (recontadas a cada rodada) |
+
+**Regras:** sumiu por menos de 14 dias e voltou = o mesmo episódio. Ficou 14 dias ou mais
+fora, com 3 ou mais dias de aula com chamada lançada no período e o aluno cursando =
+`resolvido`. Sem aulas lançadas, continua em `observacao`. Voltou depois de resolvido =
+novo episódio com `recaida = 1`. Progresso em `configuracoes.episodios_ultima_coleta`.
+
 ---
 
 ### `acompanhamento_execucoes` e `acompanhamento_alunos`
 
 Acompanhamento dos alunos em risco do semestre atual (`gerar_efeito_contatos.py`), base
-da tela de eficácia. "Em risco" é o primeiro alarme crítico pela **regra de referência**
-(`python/risco_referencia.py`: os valores padrão das regras, fixos, simulados sobre as
-faltas), não os alarmes gravados. Uma linha por aluno/curso em risco ou com contato; só a
-última execução fica no banco.
+das telas de eficácia e de resultados. "Em risco" é o primeiro alarme crítico real (tabela
+`alarmes`, os mesmos da tela Alarmes). Uma linha por aluno/curso em risco ou com contato;
+só a última execução fica no banco.
 
 | Coluna | Tipo | Obrigatório | Descrição |
 |--------|------|-------------|-----------|
@@ -362,6 +413,14 @@ faltas), não os alarmes gravados. Uma linha por aluno/curso em risco ou com con
 | `contato_retorno_*` | — | não | Nas 2 semanas depois do primeiro contato (mesmas classes) |
 | `desde_contato_aulas`, `desde_contato_faltas` | INTEGER | sim | Do dia seguinte ao último contato até a data dos dados |
 | `rep_falta`, `rematriculou` | INTEGER | não | Preenchidos no fechamento do semestre por `gerar_referencia_historica.py` |
+| `manteve_aulas`, `manteve_faltas` | INTEGER | sim | Nas semanas 3 e 4 depois do risco |
+| `trajetoria` | TEXT | não | `voltou_manteve` (75% ou mais nas semanas 1-2 e 3-4), `voltou_recaiu`, `nao_voltou`, `sem_aulas`; nulo enquanto as 4 semanas não couberem nos dados |
+
+**`acompanhamento_disciplinas`:** a mesma trajetória só na disciplina, para cada aluno com
+alarme crítico nela (`risco_data` = 1º crítico dos episódios da disciplina; mínimo de 2 dias
+de aula por janela). **`acompanhamento_totais`:** alunos no semestre por curso
+(`codigo_disciplina` vazio) e por disciplina do curso, com o nome da disciplina — o
+denominador de "alarme crítico por 100 alunos".
 
 ---
 
@@ -369,8 +428,8 @@ faltas), não os alarmes gravados. Uma linha por aluno/curso em risco ou com con
 
 Um semestre fechado analisado com a mesma regra de referência
 (`gerar_referencia_historica.py`): uma linha por aluno/curso com disciplinas semestrais,
-**sem identificar o aluno**. É o "antes do MAPA" da tela de eficácia (`com_mapa = 0`).
-Regerar um período apaga e regrava as linhas dele.
+**sem identificar o aluno**. É o "antes do MAPA" da tela Resultados por curso
+(`com_mapa = 0`). Regerar um período apaga e regrava as linhas dele.
 
 | Coluna | Tipo | Obrigatório | Descrição |
 |--------|------|-------------|-----------|
@@ -380,6 +439,7 @@ Regerar um período apaga e regrava as linhas dele.
 | `ingressante` | INTEGER | sim | Ingresso no período |
 | `risco_tipo`, `risco_semana` | TEXT/INTEGER | não | Primeiro alarme crítico pela referência |
 | `retorno` | TEXT | não | Nas 2 semanas depois do risco (mesmas classes do acompanhamento) |
+| `trajetoria` | TEXT | não | Semanas 1-2 e 3-4 depois do risco (mesmas classes do acompanhamento) |
 | `presenca_inicio` | REAL | não | % de presença nas 4 primeiras semanas |
 | `rep_falta`, `reprovou` | INTEGER | sim | Reprovou por falta / reprovou em alguma disciplina |
 | `rematriculou` | INTEGER | não | Matriculado no semestre seguinte (nulo sem as matrículas dele) |

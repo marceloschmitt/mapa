@@ -1812,6 +1812,12 @@ class AlarmeEmailService
             'aluno_id' => (int)$grupo['aluno_id'],
             'curso_id' => (int)$grupo['curso_id'],
         ]);
+        $alarmeEmailId = (int)$envio->fetchColumn();
+        // Cada e-mail enviado é um contato. alarme_emails guarda um envio por coleta: se já
+        // houve outro e-mail nesta coleta (automático e depois o botão, por exemplo), o
+        // contato anterior fica como estava (data, canal e alarmes) e passa o vínculo ao novo.
+        $this->pdo->prepare('UPDATE contatos_aluno SET alarme_email_id = NULL WHERE alarme_email_id = :id')
+            ->execute(['id' => $alarmeEmailId]);
         $manual = $usuarioId !== null && $usuarioId > 0;
         $hojeSp = (new \DateTimeImmutable('now', new \DateTimeZone('America/Sao_Paulo')))
             ->format('Y-m-d');
@@ -1824,7 +1830,7 @@ class AlarmeEmailService
             'canal' => $manual ? 'email' : self::CONTATO_AUTOMATICO,
             'origem' => $manual ? 'manual' : 'automatico',
             'registrado_por' => $usuarioId,
-            'alarme_email_id' => (int)$envio->fetchColumn(),
+            'alarme_email_id' => $alarmeEmailId,
             'coleta_id' => $coletaId,
             'alarme_ids' => array_map('intval', $grupo['alarme_ids'] ?? []),
         ]);

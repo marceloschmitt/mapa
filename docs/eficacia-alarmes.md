@@ -3,7 +3,9 @@
 Documento de contexto para quem for mexer na tela **Eficácia dos alarmes** (`/index.php/acompanhamento`).
 Reúne a pergunta que a tela responde, as decisões tomadas (e por quê), de onde vêm os dados, como os
 números são calculados, onde fica cada coisa no código e o que ainda falta. O histórico das versões
-anteriores e a validação estatística ficam em [efeito-contatos.md](efeito-contatos.md).
+anteriores e a validação estatística ficam em [efeito-contatos.md](efeito-contatos.md). Os alertas
+resolvidos por episódio e a tela Resultados por curso estão em
+[resultados-alarmes.md](resultados-alarmes.md).
 
 ---
 

@@ -59,6 +59,7 @@ from risco_referencia import (
     retorno_apos,
     semana_do_semestre,
     simular_alarmes,
+    trajetoria_apos,
 )
 from turno_turma import extrair_datas_aula
 
@@ -233,12 +234,13 @@ def analisar(alunos: list[dict[str, Any]], inicio: date, fim: date) -> list[dict
     for aluno in alunos:
         disciplinas = aluno["disciplinas"]
         critico = primeiro_critico(simular_alarmes(disciplinas, inicio, fim))
-        risco_tipo = risco_semana = retorno = None
+        risco_tipo = risco_semana = retorno = trajetoria = None
         if critico is not None:
             tipo, dia = critico
             risco_tipo, risco_semana = tipo, semana_do_semestre(inicio, dia)
             if dia + janela <= fim:
                 retorno = retorno_apos(disciplinas, dia)[2]
+            trajetoria = trajetoria_apos(disciplinas, dia, fim)[2]
         aulas, faltas = presenca(disciplinas, inicio, inicio + timedelta(days=7 * SEMANAS_INICIO - 1))
         situacoes = [d.situacao or "" for d in disciplinas]
         linhas.append({
@@ -246,6 +248,7 @@ def analisar(alunos: list[dict[str, Any]], inicio: date, fim: date) -> list[dict
             "risco_tipo": risco_tipo,
             "risco_semana": risco_semana,
             "retorno": retorno,
+            "trajetoria": trajetoria,
             "presenca_inicio": round(100 * (aulas - faltas) / aulas, 1) if aulas >= 3 else None,
             "rep_falta": any("FALTA" in s for s in situacoes),
             "reprovou": any(s.startswith("REPROVADO") for s in situacoes),
@@ -261,8 +264,8 @@ def gravar(cursor: Any, periodo: str, com_mapa: bool, linhas: list[dict[str, Any
         """
         INSERT INTO referencia_historica_alunos (
             periodo, com_mapa, curso_id, nome_curso, nivel, ingressante, risco_tipo, risco_semana,
-            retorno, presenca_inicio, rep_falta, reprovou, rematriculou, concluiu
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            retorno, presenca_inicio, rep_falta, reprovou, rematriculou, concluiu, trajetoria
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             (
@@ -270,6 +273,7 @@ def gravar(cursor: Any, periodo: str, com_mapa: bool, linhas: list[dict[str, Any
                 int(l["ingressante"]), l["risco_tipo"], l["risco_semana"], l["retorno"], l["presenca_inicio"],
                 int(l["rep_falta"]), int(l["reprovou"]),
                 int(l["rematriculou"]) if l["rematriculou"] is not None else None, int(l["concluiu"]),
+                l.get("trajetoria"),
             )
             for l in linhas
         ],

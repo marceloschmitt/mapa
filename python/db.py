@@ -330,6 +330,51 @@ def _migrar_contatos_aluno(conn: sqlite3.Connection) -> None:
     )
 
 
+CHAVE_VINCULOS_COM_CHAVE = "contato_alarmes_chave_preenchida"
+
+# Mesmo SQL de Database::preencherChaveContatoAlarmes (PHP): quem abrir o banco primeiro preenche.
+SQL_PREENCHER_CHAVE_VINCULOS = """
+    UPDATE contato_alarmes
+    SET aluno_id = (SELECT a.aluno_id FROM alarmes a WHERE a.id = contato_alarmes.alarme_id),
+        curso_id = (SELECT a.curso_id FROM alarmes a WHERE a.id = contato_alarmes.alarme_id),
+        codigo_disciplina = (SELECT a.codigo_disciplina FROM alarmes a WHERE a.id = contato_alarmes.alarme_id),
+        tipo = (SELECT a.tipo FROM alarmes a WHERE a.id = contato_alarmes.alarme_id)
+    WHERE tipo IS NULL
+      AND EXISTS (SELECT 1 FROM alarmes a WHERE a.id = contato_alarmes.alarme_id)
+"""
+
+
+def _garantir_chave_contato_alarmes(conn: sqlite3.Connection) -> None:
+    """Colunas e indice da chave do alarme em contato_alarmes; preenche uma vez os vinculos antigos.
+
+    A linha de alarmes some quando a coleta e regenerada; com a chave gravada no
+    vinculo, a acao continua ligada ao alarme (episodios, lista de resolvidas).
+    """
+    existe = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'contato_alarmes'"
+    ).fetchone()
+    if existe is None:
+        return
+    _ensure_column(conn, "contato_alarmes", "aluno_id", "INTEGER")
+    _ensure_column(conn, "contato_alarmes", "curso_id", "INTEGER")
+    _ensure_column(conn, "contato_alarmes", "codigo_disciplina", "TEXT")
+    _ensure_column(conn, "contato_alarmes", "tipo", "TEXT")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_contato_alarmes_chave "
+        "ON contato_alarmes(aluno_id, curso_id, codigo_disciplina, tipo)"
+    )
+    feito = conn.execute(
+        "SELECT 1 FROM configuracoes WHERE chave = ?", (CHAVE_VINCULOS_COM_CHAVE,)
+    ).fetchone()
+    if feito is not None:
+        return
+    conn.execute(SQL_PREENCHER_CHAVE_VINCULOS)
+    conn.execute(
+        "INSERT INTO configuracoes (chave, valor, descricao) VALUES (?, '1', ?)",
+        (CHAVE_VINCULOS_COM_CHAVE, "Chave do alarme copiada para os vinculos antigos de contato_alarmes"),
+    )
+
+
 def _descartar_efeito_contatos_antigo(conn: sqlite3.Connection) -> None:
     """Analise no formato de janelas fixas (efeito_contatos_alunos): apaga para gerar de novo."""
     antiga = conn.execute(
@@ -374,12 +419,17 @@ def garantir_schema(conexao: sqlite3.Connection | None = None) -> None:
     _ensure_column(conn, "efeito_contatos_execucoes", "intervalo_segundo", "INTEGER NOT NULL DEFAULT 7")
     _ensure_column(conn, "efeito_contatos_execucoes", "intervalo_equipe", "INTEGER NOT NULL DEFAULT 3")
     _ensure_column(conn, "efeito_contatos_series", "falou", "INTEGER")
+    _ensure_column(conn, "acompanhamento_alunos", "manteve_aulas", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "acompanhamento_alunos", "manteve_faltas", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "acompanhamento_alunos", "trajetoria", "TEXT")
+    _ensure_column(conn, "referencia_historica_alunos", "trajetoria", "TEXT")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_frequencia_disciplina_turma "
         "ON frequencia_disciplina(coleta_id, id_turma)"
     )
     _descartar_efeito_contatos_antigo(conn)
     _migrar_contatos_aluno(conn)
+    _garantir_chave_contato_alarmes(conn)
     _migrar_datas_aula_csv(conn)
     _migrar_grade_curso_nullable(conn)
     # Tabelas descontinuadas: removidas de bancos antigos.

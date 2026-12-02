@@ -156,11 +156,27 @@ verificar('envio pelo usuário virou e-mail da equipe', ['email', 'manual', '7']
                  WHERE aluno_id = 1 AND alarme_email_id IS NOT NULL AND alarme_email_id <> 99")->fetch()
 )));
 privado($servico, 'registrarEnvio', [1, array_values($grupos)[0], 'um@exemplo.br', null]);
-verificar('reenvio automático não rebaixa o contato da equipe', ['email', 'manual', '7'], array_values(array_map(
-    'strval',
-    $pdo->query("SELECT canal, origem, registrado_por FROM contatos_aluno
-                 WHERE aluno_id = 1 AND alarme_email_id IS NOT NULL AND alarme_email_id <> 99")->fetch()
-)));
+// Dois e-mails enviados na mesma coleta são dois contatos: o da equipe continua da equipe e o
+// automático vira outro contato, que fica com o vínculo ao registro de envio (alarme_emails).
+verificar('segundo e-mail na mesma coleta vira outro contato, sem rebaixar o da equipe', [
+    ['email', 'manual', '7', 'sem vínculo'],
+    ['email_automatico', 'automatico', '', 'com vínculo'],
+], array_map(
+    static fn(array $r): array => [(string)$r['canal'], (string)$r['origem'], (string)$r['registrado_por'],
+        $r['alarme_email_id'] === null ? 'sem vínculo' : 'com vínculo'],
+    $pdo->query("SELECT canal, origem, registrado_por, alarme_email_id FROM contatos_aluno
+                 WHERE aluno_id = 1 AND coleta_id = 1 ORDER BY id")->fetchAll()
+));
+verificar('os dois contatos ficam ligados aos alarmes do e-mail, com a chave do alarme', [
+    [201, 1, 1, 'X', 'faltas_3semanas'], [202, 1, 1, 'Y', 'percentual_baixo'],
+    [201, 1, 1, 'X', 'faltas_3semanas'], [202, 1, 1, 'Y', 'percentual_baixo'],
+], array_map(
+    static fn(array $r): array => [(int)$r['alarme_id'], (int)$r['aluno_id'], (int)$r['curso_id'],
+        (string)$r['codigo_disciplina'], (string)$r['tipo']],
+    $pdo->query("SELECT ca.alarme_id, ca.aluno_id, ca.curso_id, ca.codigo_disciplina, ca.tipo
+                 FROM contato_alarmes ca JOIN contatos_aluno c ON c.id = ca.contato_id
+                 WHERE c.aluno_id = 1 AND c.coleta_id = 1 ORDER BY c.id, ca.alarme_id")->fetchAll()
+));
 verificar('não entra de novo no envio (e-mail recente)', [], privado($servico, 'agruparAlarmesParaEnvio', [1]));
 verificar('a tela explica que o e-mail já foi enviado', ['1|1'],
     array_keys(privado($servico, 'criticosJaAvisados', [1])));

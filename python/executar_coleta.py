@@ -42,6 +42,10 @@ PASSOS = (
     "gerar_alarmes.py",
 )
 
+# Depois dos e-mails, com a coleta ja completa: atualiza os episodios de alarme
+# (inclusive as acoes recem-enviadas). Falhar aqui nao invalida a coleta.
+PASSO_EPISODIOS = "gerar_episodios.py"
+
 DIR_RAIZ = DIR_PYTHON.parent
 ARQUIVO_LOG = DIR_RAIZ / "data" / "coleta.log"
 SCRIPT_EMAILS_CHAMADAS = DIR_RAIZ / "scripts" / "enviar_emails_chamadas.php"
@@ -157,6 +161,21 @@ def main() -> int:
         if resultado.returncode != 0:
             print(
                 f"Aviso: {script.name} retornou codigo {resultado.returncode}.",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    episodios = DIR_PYTHON / PASSO_EPISODIOS
+    if episodios.is_file():
+        print(f"\n=== {PASSO_EPISODIOS} ===", flush=True)
+        resultado = subprocess.run(
+            [sys.executable, str(episodios)],
+            cwd=str(DIR_PYTHON),
+            check=False,
+        )
+        if resultado.returncode != 0:
+            print(
+                f"Aviso: {PASSO_EPISODIOS} retornou codigo {resultado.returncode}.",
                 file=sys.stderr,
                 flush=True,
             )
