@@ -83,6 +83,11 @@ class Database
         self::ensureColumn('usuarios', 'auth_type', "TEXT NOT NULL DEFAULT 'local'");
         self::ensureColumn('usuarios', 'cpf', 'TEXT');
         self::ensureColumn('usuarios', 'pode_assinar_passe_livre', 'INTEGER NOT NULL DEFAULT 0');
+        self::ensureColumn('usuarios', 'passe_livre_cargo', "TEXT NOT NULL DEFAULT ''");
+        self::ensureColumn('usuarios', 'passe_livre_portaria', "TEXT NOT NULL DEFAULT ''");
+        self::ensureColumn('passe_livre_atestados', 'assinante_nome', "TEXT NOT NULL DEFAULT ''");
+        self::ensureColumn('passe_livre_atestados', 'assinante_cargo', "TEXT NOT NULL DEFAULT ''");
+        self::ensureColumn('passe_livre_atestados', 'assinante_portaria', "TEXT NOT NULL DEFAULT ''");
         self::ensureColumn('alarmes', 'contato_tipo', 'TEXT');
         self::ensureColumn('alarme_emails', 'staff_avisado_em', 'TEXT');
         self::ensureColumn('alarme_emails', 'staff_piloto_avisado_em', 'TEXT');
@@ -795,6 +800,9 @@ class Database
                     assinado_em TEXT NOT NULL,
                     codigo_verificacao TEXT NOT NULL UNIQUE,
                     usuario_id INTEGER,
+                    assinante_nome TEXT NOT NULL DEFAULT \'\',
+                    assinante_cargo TEXT NOT NULL DEFAULT \'\',
+                    assinante_portaria TEXT NOT NULL DEFAULT \'\',
                     nome_aluno TEXT NOT NULL DEFAULT \'\',
                     matricula TEXT NOT NULL DEFAULT \'\',
                     nome_curso TEXT NOT NULL DEFAULT \'\',
@@ -811,11 +819,15 @@ class Database
             self::$connection->exec(
                 'INSERT INTO passe_livre_atestados_new (
                     id, passe_livre_aluno_curso_id, numero, ano, data_documento, assinado_em,
-                    codigo_verificacao, usuario_id, nome_aluno, matricula, nome_curso, periodo,
+                    codigo_verificacao, usuario_id, assinante_nome, assinante_cargo, assinante_portaria,
+                    nome_aluno, matricula, nome_curso, periodo,
                     frequencia_geral, disciplinas_json
                  )
                  SELECT id, passe_livre_aluno_curso_id, numero, ano, data_documento, assinado_em,
-                        codigo_verificacao, usuario_id, nome_aluno, matricula, nome_curso, periodo,
+                        codigo_verificacao, usuario_id,
+                        COALESCE(assinante_nome, \'\'), COALESCE(assinante_cargo, \'\'),
+                        COALESCE(assinante_portaria, \'\'),
+                        nome_aluno, matricula, nome_curso, periodo,
                         frequencia_geral, COALESCE(disciplinas_json, \'[]\')
                  FROM passe_livre_atestados'
             );

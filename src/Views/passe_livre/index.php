@@ -252,6 +252,9 @@ $dataExtenso = static function (): string {
                                     'numero_formatado' => (string)$atestado['numero_formatado'],
                                     'data_documento' => (string)$atestado['data_documento'],
                                     'assinado_em' => (string)$atestado['assinado_em'],
+                                    'assinante_nome' => (string)($atestado['assinante_nome'] ?? ''),
+                                    'assinante_cargo' => (string)($atestado['assinante_cargo'] ?? ''),
+                                    'assinante_portaria' => (string)($atestado['assinante_portaria'] ?? ''),
                                     'assinado_em_fmt' => \Mapa\Lib\PasseLivreAtestadoPdf::formatarAssinadoEm(
                                         (string)$atestado['assinado_em']
                                     ),
@@ -358,10 +361,11 @@ $dataExtenso = static function (): string {
 
                         <div class="atestado-assinatura text-center small">
                             <p class="fst-italic mb-2" id="modalPasseLivreAssinaturaData"></p>
-                            <p class="fw-bold mb-1">GRACIELA DA SILVA LEITES</p>
-                            <p class="mb-1">COORDENADOR (TITULAR) - TITULAR</p>
-                            <p class="mb-1">COORD. DE REGISTROS ESTUDANTIS (PORTO ALEGRE)</p>
-                            <p class="mb-0">Matrícula: 1760610</p>
+                            <div id="modalPasseLivreAssinante" class="d-none">
+                                <p class="fw-bold mb-1" id="modalPasseLivreAssinanteNome"></p>
+                                <p class="mb-1" id="modalPasseLivreAssinanteCargo"></p>
+                                <p class="mb-0" id="modalPasseLivreAssinantePortaria"></p>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -454,6 +458,10 @@ $dataExtenso = static function (): string {
 
         const texto = document.getElementById('modalPasseLivreTexto');
         const assinaturaData = document.getElementById('modalPasseLivreAssinaturaData');
+        const assinanteBloco = document.getElementById('modalPasseLivreAssinante');
+        const assinanteNome = document.getElementById('modalPasseLivreAssinanteNome');
+        const assinanteCargo = document.getElementById('modalPasseLivreAssinanteCargo');
+        const assinantePortaria = document.getElementById('modalPasseLivreAssinantePortaria');
         const tbody = document.getElementById('modalPasseLivreDisciplinas');
         const pdfLink = document.getElementById('modalPasseLivrePdf');
         const btnAssinar = document.getElementById('modalPasseLivreAssinar');
@@ -515,6 +523,18 @@ $dataExtenso = static function (): string {
             elConferencia.classList.add('d-none');
             elConferencia.textContent = '';
             assinaturaData.textContent = '';
+            if (assinanteBloco) {
+                assinanteBloco.classList.add('d-none');
+            }
+            if (assinanteNome) {
+                assinanteNome.textContent = '';
+            }
+            if (assinanteCargo) {
+                assinanteCargo.textContent = '';
+            }
+            if (assinantePortaria) {
+                assinantePortaria.textContent = '';
+            }
             pdfLink.classList.add('d-none');
             pdfLink.href = '#';
             if (btnAssinar) {
@@ -539,6 +559,25 @@ $dataExtenso = static function (): string {
             assinaturaData.textContent = '(Assinado digitalmente em '
                 + (atestado.assinado_em_fmt || atestado.assinado_em || '')
                 + ')';
+
+            const nomeAss = String(atestado.assinante_nome || '').trim();
+            const cargoAss = String(atestado.assinante_cargo || '').trim();
+            const portariaAss = String(atestado.assinante_portaria || '').trim();
+            if (assinanteBloco && (nomeAss || cargoAss || portariaAss)) {
+                if (assinanteNome) {
+                    assinanteNome.textContent = nomeAss.toLocaleUpperCase('pt-BR');
+                }
+                if (assinanteCargo) {
+                    assinanteCargo.textContent = cargoAss;
+                    assinanteCargo.style.whiteSpace = 'pre-line';
+                }
+                if (assinantePortaria) {
+                    assinantePortaria.textContent = portariaAss;
+                }
+                assinanteBloco.classList.remove('d-none');
+            } else if (assinanteBloco) {
+                assinanteBloco.classList.add('d-none');
+            }
 
             const link = atestado.link_conferencia || '';
             if (link) {

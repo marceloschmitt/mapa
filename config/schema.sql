@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS usuarios (
     perfil TEXT NOT NULL CHECK (perfil IN ('administrador', 'coordenador_curso', 'geral', 'professor')),
     ativo INTEGER NOT NULL DEFAULT 1,
     pode_assinar_passe_livre INTEGER NOT NULL DEFAULT 0,
+    passe_livre_cargo TEXT NOT NULL DEFAULT '',
+    passe_livre_portaria TEXT NOT NULL DEFAULT '',
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 
@@ -806,6 +808,9 @@ CREATE TABLE IF NOT EXISTS passe_livre_atestados (
     assinado_em TEXT NOT NULL,
     codigo_verificacao TEXT NOT NULL UNIQUE,
     usuario_id INTEGER,
+    assinante_nome TEXT NOT NULL DEFAULT '',
+    assinante_cargo TEXT NOT NULL DEFAULT '',
+    assinante_portaria TEXT NOT NULL DEFAULT '',
     nome_aluno TEXT NOT NULL DEFAULT '',
     matricula TEXT NOT NULL DEFAULT '',
     nome_curso TEXT NOT NULL DEFAULT '',

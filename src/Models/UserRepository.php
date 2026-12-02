@@ -22,7 +22,7 @@ class UserRepository
     {
         $statement = $this->db->query(
             'SELECT id, username, nome, email, cpf, auth_type, perfil, ativo,
-                    pode_assinar_passe_livre, criado_em
+                    pode_assinar_passe_livre, passe_livre_cargo, passe_livre_portaria, criado_em
              FROM usuarios
              ORDER BY nome ASC'
         );
@@ -39,7 +39,7 @@ class UserRepository
     {
         $statement = $this->db->query(
             "SELECT id, username, nome, email, cpf, senha_hash, auth_type, perfil, ativo,
-                    pode_assinar_passe_livre, criado_em
+                    pode_assinar_passe_livre, passe_livre_cargo, passe_livre_portaria, criado_em
              FROM usuarios
              WHERE perfil = 'administrador'
                AND auth_type = 'local'
@@ -58,7 +58,7 @@ class UserRepository
     {
         $statement = $this->db->prepare(
             'SELECT id, username, nome, email, cpf, senha_hash, auth_type, perfil, ativo,
-                    pode_assinar_passe_livre, criado_em
+                    pode_assinar_passe_livre, passe_livre_cargo, passe_livre_portaria, criado_em
              FROM usuarios
              WHERE username = :username
              LIMIT 1'
@@ -74,7 +74,7 @@ class UserRepository
     {
         $statement = $this->db->prepare(
             'SELECT id, username, nome, email, cpf, senha_hash, auth_type, perfil, ativo,
-                    pode_assinar_passe_livre, criado_em
+                    pode_assinar_passe_livre, passe_livre_cargo, passe_livre_portaria, criado_em
              FROM usuarios
              WHERE id = :id
              LIMIT 1'
@@ -97,10 +97,11 @@ class UserRepository
         $statement = $this->db->prepare(
             'INSERT INTO usuarios (
                 username, nome, email, cpf, senha_hash, auth_type, perfil, ativo,
-                pode_assinar_passe_livre, criado_em
+                pode_assinar_passe_livre, passe_livre_cargo, passe_livre_portaria, criado_em
              ) VALUES (
                 :username, :nome, :email, :cpf, :senha_hash, :auth_type, :perfil, :ativo,
-                :pode_assinar_passe_livre, datetime(\'now\', \'localtime\')
+                :pode_assinar_passe_livre, :passe_livre_cargo, :passe_livre_portaria,
+                datetime(\'now\', \'localtime\')
              )'
         );
         $statement->execute([
@@ -113,6 +114,8 @@ class UserRepository
             'perfil' => (string)$data['perfil'],
             'ativo' => !empty($data['ativo']) ? 1 : 0,
             'pode_assinar_passe_livre' => !empty($data['pode_assinar_passe_livre']) ? 1 : 0,
+            'passe_livre_cargo' => trim((string)($data['passe_livre_cargo'] ?? '')),
+            'passe_livre_portaria' => trim((string)($data['passe_livre_portaria'] ?? '')),
         ]);
 
         $id = (int)$this->db->lastInsertId();
@@ -135,6 +138,8 @@ class UserRepository
             'perfil' => (string)$data['perfil'],
             'ativo' => !empty($data['ativo']) ? 1 : 0,
             'pode_assinar_passe_livre' => !empty($data['pode_assinar_passe_livre']) ? 1 : 0,
+            'passe_livre_cargo' => trim((string)($data['passe_livre_cargo'] ?? '')),
+            'passe_livre_portaria' => trim((string)($data['passe_livre_portaria'] ?? '')),
         ];
 
         if ($authType === 'ldap') {
@@ -148,6 +153,8 @@ class UserRepository
                      perfil = :perfil,
                      ativo = :ativo,
                      pode_assinar_passe_livre = :pode_assinar_passe_livre,
+                     passe_livre_cargo = :passe_livre_cargo,
+                     passe_livre_portaria = :passe_livre_portaria,
                      senha_hash = NULL
                  WHERE id = :id'
             );
@@ -164,6 +171,8 @@ class UserRepository
                      perfil = :perfil,
                      ativo = :ativo,
                      pode_assinar_passe_livre = :pode_assinar_passe_livre,
+                     passe_livre_cargo = :passe_livre_cargo,
+                     passe_livre_portaria = :passe_livre_portaria,
                      senha_hash = :senha_hash
                  WHERE id = :id'
             );
@@ -178,7 +187,9 @@ class UserRepository
                      auth_type = :auth_type,
                      perfil = :perfil,
                      ativo = :ativo,
-                     pode_assinar_passe_livre = :pode_assinar_passe_livre
+                     pode_assinar_passe_livre = :pode_assinar_passe_livre,
+                     passe_livre_cargo = :passe_livre_cargo,
+                     passe_livre_portaria = :passe_livre_portaria
                  WHERE id = :id'
             );
             $statement->execute($params);

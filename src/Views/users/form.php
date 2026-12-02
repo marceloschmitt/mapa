@@ -16,6 +16,8 @@ $ativoMarcado = $editando ? ((int)($usuarioForm['ativo'] ?? 1) === 1) : true;
 $assinarPasseLivreMarcado = $editando
     ? ((int)($usuarioForm['pode_assinar_passe_livre'] ?? 0) === 1)
     : false;
+$valorPasseLivreCargo = $editando ? (string)($usuarioForm['passe_livre_cargo'] ?? '') : '';
+$valorPasseLivrePortaria = $editando ? (string)($usuarioForm['passe_livre_portaria'] ?? '') : '';
 ?>
 
 <div class="mb-4">
@@ -175,6 +177,27 @@ $assinarPasseLivreMarcado = $editando
                 <div class="form-text">
                     Libera o menu Passe livre e o botão Assinar (número, data e link de conferência). Administradores veem o menu mesmo sem esta marcação.
                 </div>
+            </div>
+
+            <div class="col-md-6" id="blocoPasseLivreCargo">
+                <label for="passe_livre_cargo" class="form-label">Cargo no atestado de passe livre</label>
+                <textarea class="form-control"
+                          id="passe_livre_cargo"
+                          name="passe_livre_cargo"
+                          rows="3"
+                          maxlength="400"><?= htmlspecialchars($valorPasseLivreCargo, ENT_QUOTES, 'UTF-8') ?></textarea>
+                <div class="form-text">Uma ou mais linhas (ex.: cargo e unidade). Aparecem sob o nome no PDF.</div>
+            </div>
+
+            <div class="col-md-6" id="blocoPasseLivrePortaria">
+                <label for="passe_livre_portaria" class="form-label">Portaria no atestado</label>
+                <input type="text"
+                       class="form-control"
+                       id="passe_livre_portaria"
+                       name="passe_livre_portaria"
+                       maxlength="200"
+                       value="<?= htmlspecialchars($valorPasseLivrePortaria, ENT_QUOTES, 'UTF-8') ?>">
+                <div class="form-text">Texto que aparece sob o cargo (portaria de nomeação, SIAPE etc.).</div>
             </div>
 
             <div class="col-12">

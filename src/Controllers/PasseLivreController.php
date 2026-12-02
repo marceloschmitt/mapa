@@ -217,8 +217,18 @@ class PasseLivreController extends Controller
             );
         } catch (\Throwable $e) {
             http_response_code(500);
+            $msg = trim($e->getMessage());
+            $baixa = mb_strtolower($msg);
+            $msgConhecida = str_contains($baixa, 'cargo')
+                || str_contains($baixa, 'portaria')
+                || str_contains($baixa, 'assinante')
+                || str_contains($baixa, 'usuário')
+                || str_contains($baixa, 'usuario');
+            if ($msg === '' || !$msgConhecida) {
+                $msg = 'Não foi possível assinar o documento.';
+            }
             echo json_encode(
-                ['ok' => false, 'erro' => 'Não foi possível assinar o documento.'],
+                ['ok' => false, 'erro' => $msg],
                 JSON_UNESCAPED_UNICODE
             );
             exit;
@@ -325,6 +335,9 @@ class PasseLivreController extends Controller
             $dados['ano'] = (int)$atestado['ano'];
             $dados['data_documento'] = (string)$atestado['data_documento'];
             $dados['assinado_em'] = (string)$atestado['assinado_em'];
+            $dados['assinante_nome'] = (string)($atestado['assinante_nome'] ?? '');
+            $dados['assinante_cargo'] = (string)($atestado['assinante_cargo'] ?? '');
+            $dados['assinante_portaria'] = (string)($atestado['assinante_portaria'] ?? '');
             $dados['link_conferencia'] = $this->urlConferencia(
                 (string)$atestado['codigo_verificacao']
             );
@@ -348,6 +361,9 @@ class PasseLivreController extends Controller
             'assinado_em_fmt' => PasseLivreAtestadoPdf::formatarAssinadoEm(
                 (string)$atestado['assinado_em']
             ),
+            'assinante_nome' => (string)($atestado['assinante_nome'] ?? ''),
+            'assinante_cargo' => (string)($atestado['assinante_cargo'] ?? ''),
+            'assinante_portaria' => (string)($atestado['assinante_portaria'] ?? ''),
             'codigo_verificacao' => (string)$atestado['codigo_verificacao'],
             'link_conferencia' => $this->urlConferencia(
                 (string)$atestado['codigo_verificacao']

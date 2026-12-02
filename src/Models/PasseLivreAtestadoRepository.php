@@ -12,6 +12,7 @@ class PasseLivreAtestadoRepository
 {
     private const COLUNAS = 'id, passe_livre_aluno_curso_id, numero, ano, data_documento,
                     assinado_em, codigo_verificacao, usuario_id,
+                    assinante_nome, assinante_cargo, assinante_portaria,
                     nome_aluno, matricula, nome_curso, periodo,
                     frequencia_geral, disciplinas_json';
 
@@ -217,6 +218,8 @@ class PasseLivreAtestadoRepository
                 $detach->execute(['id' => $alunoCursoId]);
             }
 
+            $assinante = $this->dadosAssinante($usuarioId);
+
             $agora = new \DateTimeImmutable('now', new \DateTimeZone('America/Sao_Paulo'));
             $ano = (int)$agora->format('Y');
             $numero = $this->proximoNumero($ano);
@@ -235,11 +238,15 @@ class PasseLivreAtestadoRepository
             $statement = $this->db->prepare(
                 'INSERT INTO passe_livre_atestados (
                     passe_livre_aluno_curso_id, numero, ano, data_documento, assinado_em,
-                    codigo_verificacao, usuario_id, nome_aluno, matricula, nome_curso, periodo,
+                    codigo_verificacao, usuario_id,
+                    assinante_nome, assinante_cargo, assinante_portaria,
+                    nome_aluno, matricula, nome_curso, periodo,
                     frequencia_geral, disciplinas_json
                  ) VALUES (
                     :aluno_curso_id, :numero, :ano, :data_documento, :assinado_em,
-                    :codigo, :usuario_id, :nome_aluno, :matricula, :nome_curso, :periodo,
+                    :codigo, :usuario_id,
+                    :assinante_nome, :assinante_cargo, :assinante_portaria,
+                    :nome_aluno, :matricula, :nome_curso, :periodo,
                     :frequencia_geral, :disciplinas_json
                  )'
             );
@@ -251,6 +258,9 @@ class PasseLivreAtestadoRepository
                 'assinado_em' => $assinadoEm,
                 'codigo' => $codigo,
                 'usuario_id' => $usuarioId,
+                'assinante_nome' => $assinante['nome'],
+                'assinante_cargo' => $assinante['cargo'],
+                'assinante_portaria' => $assinante['portaria'],
                 'nome_aluno' => $nome,
                 'matricula' => (string)($linha['matricula'] ?? ''),
                 'nome_curso' => (string)($linha['nome_curso'] ?? ''),
@@ -380,12 +390,57 @@ class PasseLivreAtestadoRepository
             'assinado_em' => (string)$row['assinado_em'],
             'codigo_verificacao' => (string)$row['codigo_verificacao'],
             'usuario_id' => $row['usuario_id'] !== null ? (int)$row['usuario_id'] : null,
+            'assinante_nome' => (string)($row['assinante_nome'] ?? ''),
+            'assinante_cargo' => (string)($row['assinante_cargo'] ?? ''),
+            'assinante_portaria' => (string)($row['assinante_portaria'] ?? ''),
             'nome_aluno' => (string)($row['nome_aluno'] ?? ''),
             'matricula' => (string)($row['matricula'] ?? ''),
             'nome_curso' => (string)($row['nome_curso'] ?? ''),
             'periodo' => (string)($row['periodo'] ?? ''),
             'frequencia_geral' => is_numeric($freq) ? (float)$freq : null,
             'disciplinas' => $disciplinas,
+        ];
+    }
+
+    /**
+     * Nome, cargo e portaria do assinante no momento da assinatura.
+     *
+     * @return array{nome: string, cargo: string, portaria: string}
+     */
+    private function dadosAssinante(?int $usuarioId): array
+    {
+        if ($usuarioId === null || $usuarioId <= 0) {
+            throw new RuntimeException(
+                'Não foi possível identificar o usuário que assina o atestado.'
+            );
+        }
+
+        $statement = $this->db->prepare(
+            'SELECT nome, passe_livre_cargo, passe_livre_portaria
+             FROM usuarios
+             WHERE id = :id AND ativo = 1
+             LIMIT 1'
+        );
+        $statement->execute(['id' => $usuarioId]);
+        $row = $statement->fetch();
+        if ($row === false) {
+            throw new RuntimeException('Usuário assinante não encontrado ou inativo.');
+        }
+
+        $nome = trim((string)($row['nome'] ?? ''));
+        $cargo = trim((string)($row['passe_livre_cargo'] ?? ''));
+        $portaria = trim((string)($row['passe_livre_portaria'] ?? ''));
+        if ($nome === '' || $cargo === '' || $portaria === '') {
+            throw new RuntimeException(
+                'Preencha nome, cargo e portaria do assinante no cadastro do usuário '
+                . 'antes de assinar o atestado.'
+            );
+        }
+
+        return [
+            'nome' => $nome,
+            'cargo' => $cargo,
+            'portaria' => $portaria,
         ];
     }
 }

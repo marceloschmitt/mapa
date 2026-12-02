@@ -213,6 +213,8 @@ class UserController extends Controller
             'auth_type' => trim((string)($_POST['auth_type'] ?? 'local')),
             'ativo' => isset($_POST['ativo']) ? 1 : 0,
             'pode_assinar_passe_livre' => isset($_POST['pode_assinar_passe_livre']) ? 1 : 0,
+            'passe_livre_cargo' => trim((string)($_POST['passe_livre_cargo'] ?? '')),
+            'passe_livre_portaria' => trim((string)($_POST['passe_livre_portaria'] ?? '')),
             'senha' => (string)($_POST['senha'] ?? ''),
             'curso_ids' => array_map('intval', $cursoIds),
         ];

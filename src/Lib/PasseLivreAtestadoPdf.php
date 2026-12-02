@@ -23,7 +23,10 @@ class PasseLivreAtestadoPdf
      *   ano?: int|null,
      *   data_documento?: string,
      *   assinado_em?: string,
-     *   link_conferencia?: string
+     *   link_conferencia?: string,
+     *   assinante_nome?: string,
+     *   assinante_cargo?: string,
+     *   assinante_portaria?: string
      * } $dados
      */
     public static function gerar(array $dados): SimplePdf
@@ -113,19 +116,33 @@ class PasseLivreAtestadoPdf
         }
 
         $pdf->spacer(44);
-        self::blocoAssinatura($pdf, (string)($dados['assinado_em'] ?? ''));
+        self::blocoAssinatura($pdf, $dados);
 
         return $pdf;
     }
 
-    private static function blocoAssinatura(SimplePdf $pdf, string $assinadoEm): void
+    /** @param array<string, mixed> $dados */
+    private static function blocoAssinatura(SimplePdf $pdf, array $dados): void
     {
-        $rotulo = self::formatarAssinadoEm($assinadoEm);
+        $rotulo = self::formatarAssinadoEm((string)($dados['assinado_em'] ?? ''));
         $pdf->centeredText('(Assinado digitalmente em ' . $rotulo . ')', 9.0);
-        $pdf->centeredText('GRACIELA DA SILVA LEITES', 9.0, true);
-        $pdf->centeredText('COORDENADOR (TITULAR) - TITULAR', 9.0);
-        $pdf->centeredText('COORD. DE REGISTROS ESTUDANTIS (PORTO ALEGRE)', 9.0);
-        $pdf->centeredText('Matrícula: 1760610', 9.0);
+
+        $nome = trim((string)($dados['assinante_nome'] ?? ''));
+        $cargo = trim((string)($dados['assinante_cargo'] ?? ''));
+        $portaria = trim((string)($dados['assinante_portaria'] ?? ''));
+
+        if ($nome !== '') {
+            $pdf->centeredText(mb_strtoupper($nome, 'UTF-8'), 9.0, true);
+        }
+        foreach (preg_split("/\r\n|\n|\r/", $cargo) ?: [] as $linhaCargo) {
+            $linhaCargo = trim((string)$linhaCargo);
+            if ($linhaCargo !== '') {
+                $pdf->centeredText($linhaCargo, 9.0);
+            }
+        }
+        if ($portaria !== '') {
+            $pdf->centeredText($portaria, 9.0);
+        }
     }
 
     public static function brasaoPath(): string

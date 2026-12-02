@@ -52,6 +52,26 @@ $fmtPct = static function ($valor): string {
             ) ?>
         </dd>
 
+        <?php
+        $assinanteNome = trim((string)($atestado['assinante_nome'] ?? ''));
+        $assinanteCargo = trim((string)($atestado['assinante_cargo'] ?? ''));
+        $assinantePortaria = trim((string)($atestado['assinante_portaria'] ?? ''));
+        ?>
+        <?php if ($assinanteNome !== '' || $assinanteCargo !== '' || $assinantePortaria !== ''): ?>
+            <dt class="col-sm-4">Assinado por</dt>
+            <dd class="col-sm-8">
+                <?php if ($assinanteNome !== ''): ?>
+                    <div class="fw-semibold"><?= htmlspecialchars($assinanteNome, ENT_QUOTES, 'UTF-8') ?></div>
+                <?php endif; ?>
+                <?php if ($assinanteCargo !== ''): ?>
+                    <div style="white-space: pre-line;"><?= htmlspecialchars($assinanteCargo, ENT_QUOTES, 'UTF-8') ?></div>
+                <?php endif; ?>
+                <?php if ($assinantePortaria !== ''): ?>
+                    <div><?= htmlspecialchars($assinantePortaria, ENT_QUOTES, 'UTF-8') ?></div>
+                <?php endif; ?>
+            </dd>
+        <?php endif; ?>
+
         <dt class="col-sm-4">Aluno(a)</dt>
         <dd class="col-sm-8"><?= htmlspecialchars((string)$atestado['nome_aluno'], ENT_QUOTES, 'UTF-8') ?></dd>
 
